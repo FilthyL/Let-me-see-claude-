@@ -199,3 +199,37 @@ test('fast steps change the panel once a second, and motion can stop', async ($,
   expect(await draw()).not.toContain('<animate')
   await ui.unmount()
 })
+
+test('typing cannot move the panel: the box is first and drawings keep their size', async ($, on) => {
+  const clock = mock.clock(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(1_001)
+
+  const kinds = (await ui.findAll({}))
+    .map(one => one.type)
+    .filter(type => type === 'Input' || type === 'Svg')
+  expect(kinds).toEqual(['Input', 'Svg', 'Svg'])
+  const drawings = await ui.findAll({ type: 'Svg' })
+  expect(drawings.length).toBe(2)
+  for (const one of drawings) {
+    const { width, height } = one.props as { width: number; height: number }
+    expect(width > 300 && height > 100).toBe(true)
+  }
+  await ui.unmount()
+})
+
+test('the box answers at once while Claude is still working', async ($, on) => {
+  mock.clock(on)
+  const sent: string[] = []
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return new Promise<never>(() => {})
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'say', text: 'sent mid-task' })
+  expect(sent).toEqual(['sent mid-task'])
+  await ui.unmount()
+})

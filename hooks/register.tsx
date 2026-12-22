@@ -454,7 +454,12 @@ export const register: Register = on => {
     const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const { steps: list, chat: talk, talks: said } = await read($, scene)
     const now = await read($, view)
-    const drawn = (svg: string) => (now.isStill ? still(svg) : svg)
+    // Its size is given, so the panel keeps its height while a drawing loads.
+    const sized = (svg: string) => ({
+      source: now.isStill ? still(svg) : svg,
+      width: Number(/ width="(\d+)"/.exec(svg)?.[1]),
+      height: Number(/ height="(\d+)"/.exec(svg)?.[1]),
+    })
     const open = await read($, expanded)
     const isFull = e.props.placement === 'full'
     const show = (change: Partial<View>) =>
@@ -521,9 +526,27 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="column" gap={1}>
+          {/* Above the drawings: below them, each key pressed scrolled the box
+              back into view and the whole panel jumped. */}
+          <Input
+            key="say"
+            placeholder="Write to Claude from here"
+            submitLabel="send"
+            rows={2}
+            onSubmit={async text => {
+              if (text.trim() === '') return
+              // This mod's own hook does not hear its own message.
+              await noteAsked($, text)
+              // Not awaited: sent while Claude works, it waits its turn, and the
+              // box must answer at once.
+              void $.prompt.submit({ text, asUser: true }).catch(() =>
+                $.ui.toast('Your message was not sent. Please send it again.'),
+              )
+            }}
+          />
           {Svg && (
             <Svg
-              source={drawn(drawOffice(list, team, e.props.bodyColumns, talk.phase, said))}
+              {...sized(drawOffice(list, team, e.props.bodyColumns, talk.phase, said))}
               alt={`Claude at a desk with ${team.length} helpers`}
             />
           )}
@@ -535,7 +558,7 @@ export const register: Register = on => {
             ))}
           {Svg ? (
             <Svg
-              source={drawn(isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
+              {...sized(isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
                 step,
                 e.props.bodyColumns,
                 !step || step.agentId === ''
@@ -580,18 +603,6 @@ export const register: Register = on => {
             </Box>
           </Box>
           {said.length > 0 && messages(said, team)}
-          <Input
-            key="say"
-            placeholder="Write to Claude from here"
-            submitLabel="send"
-            rows={2}
-            onSubmit={async text => {
-              if (text.trim() === '') return
-              // This mod's own hook does not hear its own message.
-              await noteAsked($, text)
-              await $.prompt.submit({ text, asUser: true })
-            }}
-          />
         </Box>
       )
     }
