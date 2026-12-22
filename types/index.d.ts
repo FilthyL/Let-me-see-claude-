@@ -36,6 +36,8 @@ export type Helper = {
 export type Chat = {
   phase: 'idle' | 'thinking' | 'writing' | 'preparing'
   asked: string
+  /** When the person's current message came; the panel shows its task alone. */
+  askedAt: number
   reply: string
   /** When the message or the latest words of the reply came. */
   changedAt: number

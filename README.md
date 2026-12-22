@@ -6,18 +6,16 @@ A Plugin to watch whatever the cluade is doing and for looking at the gui for th
 
 A panel that opens beside the chat and updates by itself while Claude works. It has five tabs:
 
-- **Computer**: everything in one view.
-  - Claude at a desk, typing on a laptop, with a plain sentence saying what it is doing, also while
-    it is only thinking or writing a reply. It types, reads with glasses on, searches with a
-    magnifier, calls helpers, thinks, worries after a failure and celebrates when a step works.
-  - Each helper agent pops up at its own desk with its task, its current step and the last thing said
-    to or by it. A new message flies between the desks as an envelope.
+- **Computer**: the task in hand, and only that one. A new message from you clears the one before.
+  - Claude behind its laptop, with a plain sentence saying what it is doing, also while it is only
+    thinking or writing a reply.
+  - Each helper agent at its own desk with its task, its current step and the last thing said to or by
+    it. A new message flies between the desks as an envelope.
   - A desktop with a chat, terminal, editor or browser window for each step, and a file explorer that
     opens the folders to the file in hand and marks new (N), changed (M) and deleted (D) files. It
     shows the git branch and commit, and follows when they change.
-  - The conversation between you, Claude and the helpers. **See the work** opens the step behind a
-    message, and you can write to Claude from the panel.
-- **All steps**: every command, file edit (as a coloured diff), search and helper agent step, with
+  - A box to write to Claude from the panel.
+- **All steps**: the current task's steps: every command, file edit (as a coloured diff), search and helper agent step, with
   its result and how long it took. Filter by type or hide the details.
 - **Screen**: the latest PNG screenshot saved in `/tmp`.
 - **Allowed**: Claude's permission mode, its allow, ask and deny rules, its tools and connections.

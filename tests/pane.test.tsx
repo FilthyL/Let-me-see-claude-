@@ -125,6 +125,7 @@ test('every tab draws on every surface', async ($, on) => {
 })
 
 test('thinking and writing show while there are no steps', async ($, on) => {
+  on('tool.call', () => ({ result: {}, text: 'old result' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('agent.report', (_, e) => ({ text: e.text }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -151,11 +152,18 @@ test('thinking and writing show while there are no steps', async ($, on) => {
   const svgs = await ui.findAll({ type: 'Svg' })
   expect(JSON.stringify(svgs)).toContain('Hello from Claude')
   expect(JSON.stringify(svgs)).toContain('hi there')
-  await $.turn.complete({ turnId: 't1', reason: 'answer', text: 'Hello from Claude' } as never)
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'Hello from Claude', durationMs: 1, isAborted: false })
   await has(/Live: your turn/)
-  await has(/You to Claude/)
-  await has(/Claude to You/)
+
+  // The next message lets go of everything that came before it.
+  await $.tool.call({ tool: 'Bash', command: 'old command' })
+  await has(/Live: step 1 of 1/)
   await ui.input({ key: 'say', text: 'typed in the panel' })
-  await has(/typed in the panel/)
+  const after = JSON.stringify(await ui.findAll({ type: 'Svg' }))
+  expect(after).toContain('typed in the panel')
+  expect(after).not.toContain('hi there')
+  expect(after).not.toContain('old command')
+  await ui.press({ key: 'tab-live' })
+  await has(/0 steps/)
   await ui.unmount()
 })

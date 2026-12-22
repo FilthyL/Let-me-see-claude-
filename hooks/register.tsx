@@ -27,8 +27,8 @@ const helpers = atom({ plugin: 'let-me-see', key: 'helpers' } as const, [], {
 })
 const chat = atom(
   { plugin: 'let-me-see', key: 'chat' } as const,
-  { phase: 'idle', asked: '', reply: '', changedAt: 0 },
-  { shape: 'chat-1' },
+  { phase: 'idle', asked: '', askedAt: 0, reply: '', changedAt: 0 },
+  { shape: 'chat-2' },
 )
 const talks = atom({ plugin: 'let-me-see', key: 'talks' } as const, [], {
   shape: 'talks-1',
@@ -116,7 +116,7 @@ const finish = async (
 ) => {
   // Watching must never stop the work: a failed note is let go.
   try {
-    const now = await $.clock.now()
+    const now = Date.now()
     await update($, steps, list =>
       trim(
         list.map(one =>
@@ -170,9 +170,20 @@ const noteTalk = async (
   } catch {}
 }
 
+/** A new message from the person: the panel lets go of the task before it. */
 const noteAsked = async ($: EngineInterface, text: string) => {
-  await noteChat($, { asked: clean(text).trim().slice(0, MAX_CHAT), reply: '' })
-  await noteTalk($, 'you', '', text)
+  try {
+    // A step still running belongs to work that goes on.
+    await update($, steps, list => list.filter(one => one.status === 'running'))
+    await update($, talks, () => [])
+    await update($, expanded, ids => ids.filter(id => id.startsWith('folder:')))
+    await update($, view, old => ({ ...old, stepId: '' }))
+  } catch {}
+  await noteChat($, {
+    asked: clean(text).trim().slice(0, MAX_CHAT),
+    askedAt: Date.now(),
+    reply: '',
+  })
 }
 
 const refreshExplorer = async ($: EngineInterface) => {
@@ -350,7 +361,6 @@ export const register: Register = on => {
     }
     if (reply !== '') {
       await noteChat($, { reply: clean(reply).slice(-MAX_CHAT) })
-      await noteTalk($, '', 'you', reply)
     }
   })
 
@@ -369,7 +379,7 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const id = e.tool_use_id
     try {
-      const startedAt = await $.clock.now()
+      const startedAt = Date.now()
       const step: Step = {
         id,
         tool: e.tool,
@@ -414,101 +424,48 @@ export const register: Register = on => {
         ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id].slice(-100),
       )
 
-    const conversation = (said: Talk[], team: Helper[]) => {
-      const isAll = open.includes('talks')
-      const shown = said.slice(isAll ? -40 : -8)
+    const messages = (said: Talk[], team: Helper[]) => {
       const nameOf = (id: string) =>
         id === ''
           ? 'Claude'
-          : id === 'you'
-            ? 'You'
-            : (team.find(one => one.id === id || one.name === id)?.name ?? id)
+          : (team.find(one => one.id === id || one.name === id)?.name ?? id)
 
       return (
         <Box flexDirection="column" gap={1}>
-          <Box justifyContent="space-between" alignItems="center">
-            <Text weight="semibold">Conversation</Text>
-            {said.length > 8 && (
-              <Button
-                key="talks"
-                label={isAll ? 'Show fewer' : 'Show earlier'}
-                onPress={() => toggle('talks')}
-              />
-            )}
-          </Box>
-          {shown.length === 0 && (
-            <Text dimColor>Messages between you, Claude and its helpers appear here.</Text>
-          )}
-          {shown.map(one => {
-            const isYou = one.from === 'you'
-            const isLong = one.text.length > 420
+          <Text weight="semibold">Claude and helpers</Text>
+          {said.slice(-12).map(one => {
+            const isLong = one.text.length > 280
             const isOpen = open.includes(one.id)
-            const work = isYou
-              ? undefined
-              : list.findLast(
-                  step => step.agentId === one.from && step.startedAt <= one.at,
-                )
 
             return (
-              <Box justifyContent={isYou ? 'flex-end' : 'flex-start'}>
-                <Box
-                  flexDirection="column"
-                  width="86%"
-                  borderStyle="round"
-                  borderColor={isYou ? 'suggestion' : one.from === '' ? 'claude' : 'merged'}
-                  paddingX={1}
-                >
-                  <Text
-                    size="caption"
-                    weight="semibold"
-                    color={isYou ? 'suggestion' : one.from === '' ? 'claude' : 'merged'}
-                  >
-                    {nameOf(one.from)} to {nameOf(one.to)}
-                  </Text>
-                  <Text>
-                    {isLong && !isOpen ? `${one.text.slice(0, 420)}...` : one.text}
-                  </Text>
-                  {(isLong || work) && (
-                    <Box gap={1}>
-                      {isLong && (
-                        <Button
-                          key={`more-${one.id}`}
-                          label={isOpen ? 'Show less' : 'Read more'}
-                          onPress={() => toggle(one.id)}
-                        />
-                      )}
-                      {work && (
-                        <Button
-                          key={`work-${one.id}`}
-                          label="See the work"
-                          onPress={() => show({ stepId: work.id })}
-                        />
-                      )}
-                    </Box>
-                  )}
-                </Box>
+              <Box flexDirection="column">
+                <Text size="caption" weight="semibold">
+                  {nameOf(one.from)} to {nameOf(one.to)}
+                </Text>
+                <Text>
+                  {isLong && !isOpen ? `${one.text.slice(0, 280)}...` : one.text}
+                </Text>
+                {isLong && (
+                  <Box>
+                    <Button
+                      key={`more-${one.id}`}
+                      label={isOpen ? 'Show less' : 'Read more'}
+                      onPress={() => toggle(one.id)}
+                    />
+                  </Box>
+                )}
               </Box>
             )
           })}
-          <Input
-            key="say"
-            placeholder="Write to Claude from here"
-            submitLabel="send"
-            rows={2}
-            onSubmit={async text => {
-              if (text.trim() === '') return
-              // This mod's own hook does not hear its own message.
-              await noteAsked($, text)
-              await $.prompt.submit({ text, asUser: true })
-            }}
-          />
         </Box>
       )
     }
 
     const computer = async () => {
-      const team = await read($, helpers)
       const talk = await read($, chat)
+      const team = (await read($, helpers)).filter(
+        one => one.status === 'running' || one.startTime >= talk.askedAt,
+      )
       const said = await read($, talks)
       const project = await read($, explorer)
       const last = list.at(-1)
@@ -586,7 +543,19 @@ export const register: Register = on => {
               )}
             </Box>
           </Box>
-          {conversation(said, team)}
+          {said.length > 0 && messages(said, team)}
+          <Input
+            key="say"
+            placeholder="Write to Claude from here"
+            submitLabel="send"
+            rows={2}
+            onSubmit={async text => {
+              if (text.trim() === '') return
+              // This mod's own hook does not hear its own message.
+              await noteAsked($, text)
+              await $.prompt.submit({ text, asUser: true })
+            }}
+          />
           <Text dimColor size="caption">
             The commands and results are real. The desks, desktop, pointer and
             typing are drawn: Claude works through commands, not a screen.

@@ -65,20 +65,17 @@ export const fit = (text: string, width: number) =>
 
 /** How Claude, or a helper, feels about a step. */
 export const moodOf = (step: Step | undefined): Mood => {
-  if (!step) return 'waving'
-  if (step.status === 'done') return 'proud'
+  if (!step || step.status === 'stopped') return 'resting'
+  if (step.status === 'done') return 'happy'
   if (step.status === 'failed') return 'sad'
-  if (step.status === 'stopped') return 'waving'
-  if (step.kind === 'file') return 'reading'
-  if (step.kind === 'web') return 'searching'
 
-  return step.kind === 'agent' ? 'calling' : 'typing'
+  return step.kind === 'file' || step.kind === 'web' ? 'reading' : 'typing'
 }
 
 const CHAT_MOOD: Record<Chat['phase'], Mood> = {
-  idle: 'waving',
+  idle: 'resting',
   thinking: 'thinking',
-  writing: 'writing',
+  writing: 'typing',
   preparing: 'typing',
 }
 
@@ -255,7 +252,7 @@ export const drawChat = (chat: Chat, columns: number, explorer?: Explorer) => {
     writing: 'Writing to you',
     preparing: 'Preparing the next step',
   }[chat.phase]
-  const body = `<rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="#f4f6f8" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="#dfe5ec"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="#27303b" font-size="12" font-weight="600">Chat with you</text>${youH ? `<rect x="${win.x + win.w - 12 - bubbleW}" y="${youTop}" width="${bubbleW}" height="${youH}" rx="9" fill="#2563c9"/>${text(you, win.x + win.w - bubbleW, youTop + 19, '#ffffff')}` : ''}${reply.length ? `<rect x="${left}" y="${top}" width="${bubbleW}" height="${replyH}" rx="9" fill="#ffffff" stroke="#d5dce4"/>${text(reply, left + 12, top + 19, '#27303b')}` : ''}${isBusy ? dots : ''}${hero(win.x + 40, win.y, 0.36, CHAT_MOOD[chat.phase])}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${says}</text>`
+  const body = `<rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="#f4f6f8" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="#dfe5ec"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="#27303b" font-size="12" font-weight="600">Chat with you</text>${youH ? `<rect x="${win.x + win.w - 12 - bubbleW}" y="${youTop}" width="${bubbleW}" height="${youH}" rx="9" fill="#2563c9"/>${text(you, win.x + win.w - bubbleW, youTop + 19, '#ffffff')}` : ''}${reply.length ? `<rect x="${left}" y="${top}" width="${bubbleW}" height="${replyH}" rx="9" fill="#ffffff" stroke="#d5dce4"/>${text(reply, left + 12, top + 19, '#27303b')}` : ''}${isBusy ? dots : ''}${hero(win.x + 40, win.y, 0.52, CHAT_MOOD[chat.phase])}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${says}</text>`
 
   return page(frame, "Claude's computer", '', body)
 }
@@ -272,7 +269,7 @@ export const drawComputer = (
   const frame = frameOf(columns, app, explorer, step?.path, step?.kind === 'file')
   const { W, H, win, slot, dockX, dockY } = frame
 
-  let body = `${hero(W / 2, H / 2 - 30, 1.2, 'waving')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">Waiting for the next step</text>`
+  let body = `${hero(W / 2, H / 2 - 30, 1.5, 'resting')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">Waiting for the next step</text>`
   if (step && app) {
     const isDark = app === 'terminal'
     const chars = Math.floor((win.w - 28) / CHAR)
@@ -334,7 +331,7 @@ export const drawComputer = (
     const toY = win.y + win.h * 0.6
     const pointer = `<g transform="translate(${toX} ${toY})"><animateTransform attributeName="transform" type="translate" values="${W * 0.5} ${H * 0.45};${fromX} ${dockY + 16};${fromX} ${dockY + 16};${toX} ${toY}" keyTimes="0;0.4;0.6;1" dur="1.1s" fill="freeze"/><path d="M0 0 L0 17 L4.5 13 L7.5 20 L10.5 18.7 L7.5 12 L13 12 Z" fill="#fff" stroke="#111" stroke-width="1.2"/></g><circle cx="${fromX}" cy="${dockY + 16}" r="4" fill="none" stroke="#fff" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;1;0" begin="0.45s" dur="0.35s"/><animate attributeName="r" values="4;22" begin="0.45s" dur="0.35s"/></circle>`
 
-    body = `<g><rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${isDark ? '#171b21' : '#fbfcfd'}" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${isDark ? '#2b313a' : '#dfe5ec'}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="${isDark ? '#e6eaef' : '#27303b'}" font-size="12" font-weight="600">${safe(fit(step.title, Math.floor((win.w - 80) / 7)))}</text>${bar}${typedSvg}${outSvg}${caret}<text x="${win.x + win.w - 14}" y="${win.y + win.h - 10}" text-anchor="end" font-size="12" font-weight="700" fill="${isDark ? '#e6eaef' : stateColor}">${state}</text></g>${hero(win.x + 40, win.y, 0.36, moodOf(step))}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${SAYS[step.status]}</text>${pointer}`
+    body = `<g><rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${isDark ? '#171b21' : '#fbfcfd'}" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${isDark ? '#2b313a' : '#dfe5ec'}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="${isDark ? '#e6eaef' : '#27303b'}" font-size="12" font-weight="600">${safe(fit(step.title, Math.floor((win.w - 80) / 7)))}</text>${bar}${typedSvg}${outSvg}${caret}<text x="${win.x + win.w - 14}" y="${win.y + win.h - 10}" text-anchor="end" font-size="12" font-weight="700" fill="${isDark ? '#e6eaef' : stateColor}">${state}</text></g>${hero(win.x + 40, win.y, 0.52, moodOf(step))}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${SAYS[step.status]}</text>${pointer}`
   }
 
   return page(
