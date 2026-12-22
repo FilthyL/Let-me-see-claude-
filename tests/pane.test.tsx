@@ -233,3 +233,30 @@ test('the box answers at once while Claude is still working', async ($, on) => {
   expect(sent).toEqual(['sent mid-task'])
   await ui.unmount()
 })
+
+test('the computer tab fits one screen of the panel', async ($, on) => {
+  const clock = mock.clock(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await clock.advance(1_001)
+  for (const [bodyColumns, bodyRows, isRow] of [
+    [181, 44, true],
+    [60, 48, false],
+  ] as const) {
+    const ui = await $.ui.mount({
+      ...PANE,
+      surface: 'desktop',
+      props: { ...PANE.props, bodyColumns, scroll: { offset: 0, bodyRows } },
+    })
+    const sizes = (await ui.findAll({ type: 'Svg' })).map(
+      one => one.props as { width: number; height: number },
+    )
+    const heights = sizes.map(one => one.height)
+    const tall = isRow ? Math.max(...heights) : heights[0]! + heights[1]! + 10
+    // 12 rows stay free for the buttons, the message box and the step line.
+    expect(tall <= (bodyRows - 12) * 17).toBe(true)
+    const wide = isRow ? sizes[0]!.width + sizes[1]!.width : sizes[0]!.width
+    expect(wide <= bodyColumns * 7.2 + 1).toBe(true)
+    await ui.unmount()
+  }
+})

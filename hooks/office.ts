@@ -1,5 +1,5 @@
 import type { Chat, Helper, Step, Talk } from '../types'
-import { fit, moodOf, safe, sizeOf } from './computer'
+import { type Area, fit, moodOf, safe, unitsOf } from './computer'
 import { type Mood, worker } from './hero'
 
 const DOING: Record<Step['kind'], string> = {
@@ -18,11 +18,13 @@ const HELPER_W = 290
 export const drawOffice = (
   steps: readonly Step[],
   helpers: readonly Helper[],
-  columns: number,
+  area: Area,
   phase: Chat['phase'] = 'idle',
   talks: readonly Talk[] = [],
 ) => {
-  const { W, shown: wide } = sizeOf(columns)
+  // A low desk seats its helpers beside Claude, which takes more width.
+  const isLow = helpers.length > 0 && area.w > area.h * 1.3
+  const { W, H } = unitsOf(area, isLow ? 480 : 340, 212)
   const isWide = W >= 480
   const mine = steps.filter(step => step.agentId === '')
   const step = mine.findLast(one => one.status === 'running') ?? mine.at(-1)
@@ -34,7 +36,7 @@ export const drawOffice = (
     : phase === 'thinking'
       ? ['Thinking', step ? 'Working out what to do or say next' : 'Reading your message']
       : phase === 'writing'
-        ? ['Writing a reply to you', 'The words appear on the screen below']
+        ? ['Writing a reply to you', 'The words appear on the screen']
         : phase === 'preparing'
           ? ['Getting the next step ready', 'Writing the command or file it needs']
           : ['Your turn', step ? `Last step: ${step.title}` : 'Give Claude a task to see it work.']
@@ -54,12 +56,17 @@ export const drawOffice = (
     (a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startTime - a.startTime,
   )
   // Alone, Claude sits in the middle; helpers make room beside or below.
-  const seat = order.length === 0 ? W / 2 : 104
+  const isAlone = order.length === 0
+  const seat = isAlone ? W / 2 : 104
+  // Alone, it also grows into the room below its words.
+  const size = isAlone ? Math.max(1.4, Math.min(2.8, (H - 100) / 95)) : 1.55
+  const desk = isAlone ? Math.round((78 + H) / 2 + 32 * size) : 190
   const left = isWide ? 222 : 12
   const top = isWide ? 78 : 226
   const cols = Math.max(1, Math.floor((W - left - 8) / HELPER_W))
   const slot = (W - left - 8) / cols
-  const shown = order.slice(0, 6)
+  const fits = Math.max(1, Math.floor((H - top - 18) / HELPER_H)) * cols
+  const shown = order.slice(0, Math.min(6, fits))
   const nameOf = (id: string) =>
     id === ''
       ? 'Claude'
@@ -112,14 +119,12 @@ export const drawOffice = (
       return `<g transform="translate(${x} ${y})" opacity="${isOn ? 1 : 0.65}"><g><rect width="${slot - 8}" height="${HELPER_H - 8}" rx="8" fill="#ffffff" fill-opacity="0.1" stroke="${isOn ? '#f3b843' : '#ffffff'}" stroke-opacity="${isOn ? 1 : 0.3}"/>${worker(44, 56, 0.72, isOn ? (last ? (last.status === 'running' ? moodOf(last) : 'thinking') : 'thinking') : one.status === 'completed' ? 'resting' : 'sad')}<text x="92" y="20" fill="#fff" font-size="12" font-weight="700">${safe(fit(one.name, chars))}</text><text x="92" y="38" fill="#fff" font-size="11.5">${safe(fit(one.task, chars))}</text><text x="92" y="56" fill="${isOn ? '#ffd98a' : '#d5dee8'}" font-size="11.5">${safe(fit(doing, chars))}</text>${words ? `<rect x="8" y="66" width="${slot - 24}" height="19" rx="8" fill="#dfe6e8"/><text x="16" y="80" fill="#1b2a30" font-size="11.5">${safe(fit(words, Math.floor((slot - 40) / 6.2)))}</text>` : ''}</g></g>`
     })
     .join('')
-  const rows = Math.ceil(shown.length / cols)
   const extra = order.length - shown.length
   const heading =
     order.length === 0
       ? ''
       : `Helpers: ${order.filter(isActive).length} working, ${order.length} started${extra > 0 ? ` (${extra} not shown)` : ''}`
   const headingChars = Math.floor((W - left - 8) / 6.2)
-  const H = order.length === 0 ? 212 : Math.max(212, top + 24 + rows * HELPER_H)
   const isLinked = shown.some(isActive)
   const link = !isLinked
     ? ''
@@ -127,5 +132,5 @@ export const drawOffice = (
       ? `<path d="M200 150 H216" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
       : `<path d="M60 216 V242" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${Math.round((H * wide) / W)}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="48" rx="10" fill="#dfe6e8"/><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#dfe6e8"/><text x="24" y="30" fill="#1b2a30" font-size="13" font-weight="700">${safe(fit(headline, bubbleChars))}</text><text x="24" y="48" fill="#41535b" font-size="12.5">${safe(fit(detail, bubbleChars))}</text><rect x="${seat - 90}" y="190" width="180" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, 190, 1.55, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${area.w}" height="${area.h}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="48" rx="10" fill="#dfe6e8"/><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#dfe6e8"/><text x="24" y="30" fill="#1b2a30" font-size="13" font-weight="700">${safe(fit(headline, bubbleChars))}</text><text x="24" y="48" fill="#41535b" font-size="12.5">${safe(fit(detail, bubbleChars))}</text><rect x="${seat - 58 * size}" y="${desk}" width="${116 * size}" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, desk, size, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</svg>`
 }

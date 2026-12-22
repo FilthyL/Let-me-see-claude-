@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Chat, Explorer, Helper, Step, Talk, Temp, View } from '../types'
-import { drawChat, drawComputer, still } from './computer'
+import { drawChat, drawComputer, layoutOf, still } from './computer'
 import { clean, cut, lookOf } from './describe'
 import { LIST, readExplorer, rowsOf } from './explorer'
 import { drawOffice } from './office'
@@ -522,6 +522,7 @@ export const register: Register = on => {
       const index = found === -1 ? list.length - 1 : found
       const step = list[index]
       const isLive = found === -1
+      const page = layoutOf(e.props.bodyColumns, e.props.scroll?.bodyRows ?? 44)
       const go = (to: number) => show({ stepId: list[to]?.id ?? '' })
 
       return (
@@ -532,7 +533,7 @@ export const register: Register = on => {
             key="say"
             placeholder="Write to Claude from here"
             submitLabel="send"
-            rows={2}
+            rows={1}
             onSubmit={async text => {
               if (text.trim() === '') return
               // This mod's own hook does not hear its own message.
@@ -544,9 +545,10 @@ export const register: Register = on => {
               )
             }}
           />
+          <Box flexDirection={page.isRow ? 'row' : 'column'} gap={1}>
           {Svg && (
             <Svg
-              {...sized(drawOffice(list, team, e.props.bodyColumns, talk.phase, said))}
+              {...sized(drawOffice(list, team, page.office, talk.phase, said))}
               alt={`Claude at a desk with ${team.length} helpers`}
             />
           )}
@@ -558,9 +560,9 @@ export const register: Register = on => {
             ))}
           {Svg ? (
             <Svg
-              {...sized(isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
+              {...sized(isTalk ? drawChat(talk, page.computer, project) : drawComputer(
                 step,
-                e.props.bodyColumns,
+                page.computer,
                 !step || step.agentId === ''
                   ? ''
                   : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
@@ -575,6 +577,7 @@ export const register: Register = on => {
               <Text dimColor>{isTalk ? `Claude: ${talk.reply.slice(-1_500)}` : (step?.output.slice(0, 1_500) ?? '')}</Text>
             </Box>
           )}
+          </Box>
           <Box justifyContent="space-between" alignItems="center" gap={1}>
             <Text tabular>
               {isTalk
@@ -602,12 +605,12 @@ export const register: Register = on => {
               )}
             </Box>
           </Box>
-          {said.length > 0 && messages(said, team)}
         </Box>
       )
     }
 
-    const live = () => {
+    const live = async () => {
+      const team = await read($, helpers)
       const running = list.filter(step => step.status === 'running')
       const failed = list.filter(step => step.status === 'failed').length
       const shown = list
@@ -616,6 +619,7 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="column" gap={1}>
+          {said.length > 0 && messages(said, team)}
           {running.length === 0 ? (
             <Text dimColor>No step running right now.</Text>
           ) : (
@@ -993,7 +997,7 @@ export const register: Register = on => {
         {now.tab === 'computer'
           ? await computer()
           : now.tab === 'live'
-          ? live()
+          ? await live()
           : now.tab === 'screen'
             ? await screen()
             : now.tab === 'access'

@@ -23,12 +23,39 @@ const APP_OF: Record<Step['kind'], App> = {
   chat: 'chat',
 }
 
-/** The size a drawing is laid out in, and the larger size it is shown at, so
- *  its text stays readable in a narrow panel and grows in a full window. */
-export const sizeOf = (columns: number) => {
-  const shown = Math.round(Math.max(340, Math.min(1_400, columns * 8)))
+/** The pixels a drawing is given. */
+export type Area = { w: number; h: number }
 
-  return { shown, W: Math.round(Math.max(340, Math.min(860, shown / 1.25))) }
+// A cell of the app's panel in pixels, taken a little small so that a page
+// made to fit always does; and the rows the buttons and message box need.
+const CELL_W = 7.2
+const CELL_H = 17
+const CHROME_ROWS = 12
+
+/** Shares one screen of the panel between the desk and the computer: side by
+ *  side in a wide panel, one above the other in a tall one. */
+export const layoutOf = (columns: number, rows: number) => {
+  const w = Math.round(Math.max(340, columns * CELL_W))
+  const h = Math.round(Math.max(440, (rows - CHROME_ROWS) * CELL_H))
+  if (w >= 760 && w > h * 1.1) {
+    const desk = Math.round(Math.max(300, Math.min(440, w * 0.32)))
+
+    return {
+      isRow: true,
+      office: { w: desk, h },
+      computer: { w: w - desk - 12, h },
+    }
+  }
+  const desk = Math.round(Math.max(170, h * 0.36))
+
+  return { isRow: false, office: { w, h: desk }, computer: { w, h: h - desk - 10 } }
+}
+
+/** The units a drawing is laid out in: shown larger where there is room. */
+export const unitsOf = ({ w, h }: Area, minW: number, minH: number) => {
+  const scale = Math.max(0.8, Math.min(1.3, w / minW, h / minH))
+
+  return { W: Math.round(w / scale), H: Math.round(h / scale) }
 }
 
 // Photosensitive safety. Every window has this one dark ground, so changing
@@ -184,13 +211,12 @@ const drawExplorer = (
 }
 
 const frameOf = (
-  columns: number,
+  area: Area,
   app: App | undefined,
   explorer?: Explorer,
   file = '',
 ) => {
-  const { W, shown } = sizeOf(columns)
-  const H = Math.round(Math.max(380, Math.min(580, W * 0.72)))
+  const { W, H } = unitsOf(area, 340, 360)
   // A narrow panel gives the explorer room only while a file is in hand.
   const side =
     !explorer || explorer.files.length === 0
@@ -216,21 +242,21 @@ const frameOf = (
     return `<g><rect x="${x - 17}" y="${dockY}" width="34" height="34" rx="9" fill="${color}" stroke="${isOn ? '#ffffff' : 'none'}" stroke-width="2"/><text x="${x}" y="${dockY + 22}" fill="#fff" font-size="12" text-anchor="middle" font-family="monospace" font-weight="700">${safe(glyph)}</text><text x="${x}" y="${dockY + 48}" fill="#fff" font-size="10" text-anchor="middle" opacity="${isOn ? 1 : 0.75}">${label}</text></g>`
   }).join('')
 
-  return { W, H, shown, win, slot, dockX, dockY, icons: files + icons }
+  return { W, H, area, win, slot, dockX, dockY, icons: files + icons }
 }
 
 const page = (
-  { W, H, shown, icons }: ReturnType<typeof frameOf>,
+  { W, H, area, icons }: ReturnType<typeof frameOf>,
   title: string,
   corner: string,
   body: string,
 ) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${shown}" height="${Math.round((H * shown) / W)}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">${safe(title)}</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${corner}</text>${icons}${body}</svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${area.w}" height="${area.h}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">${safe(title)}</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${corner}</text>${icons}${body}</svg>`
 
 /** The desktop with the chat window open. It is drawn in place, with no opening
  *  motion, since it is drawn again as each few words of a reply arrive. */
-export const drawChat = (chat: Chat, columns: number, explorer?: Explorer) => {
-  const frame = frameOf(columns, 'chat', explorer)
+export const drawChat = (chat: Chat, area: Area, explorer?: Explorer) => {
+  const frame = frameOf(area, 'chat', explorer)
   const { win } = frame
   const chars = Math.floor((win.w - 90) / CHAR)
   const rows = Math.floor((win.h - 70) / LINE)
@@ -274,13 +300,13 @@ export const drawChat = (chat: Chat, columns: number, explorer?: Explorer) => {
 /** The desktop, with one window open on what `step` does. */
 export const drawComputer = (
   step: Step | undefined,
-  columns: number,
+  area: Area,
   /** The helper whose step it is; empty for Claude itself. */
   owner = '',
   explorer?: Explorer,
 ) => {
   const app = step ? APP_OF[step.kind] : undefined
-  const frame = frameOf(columns, app, explorer, step?.path)
+  const frame = frameOf(area, app, explorer, step?.path)
   const { W, H, win, slot, dockX, dockY } = frame
 
   let body = `${hero(W / 2, H / 2 - 30, 1.5, 'resting')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">Waiting for the next step</text>`
