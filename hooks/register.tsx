@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Chat, Explorer, Helper, Step, Talk, Temp, View } from '../types'
-import { drawChat, drawComputer, layoutOf, still } from './computer'
+import { APP_OF, APPS, DOCK_ROWS, drawChat, drawIcon, drawComputer, layoutOf, still } from './computer'
 import { clean, cut, lookOf } from './describe'
 import { LIST, readExplorer, rowsOf } from './explorer'
 import { drawOffice } from './office'
@@ -48,8 +48,8 @@ const expanded = atom({ plugin: 'let-me-see', key: 'expanded' } as const, [], {
 })
 const view = atom(
   { plugin: 'let-me-see', key: 'view' } as const,
-  { tab: 'computer', filter: 'all', isBrief: false, isStill: false, stepId: '' },
-  { shape: 'view-3' },
+  { tab: 'computer', filter: 'all', isBrief: false, isStill: false, stepId: '', app: '' },
+  { shape: 'view-4' },
 )
 
 const TABS = [
@@ -213,7 +213,7 @@ const noteAsked = async ($: EngineInterface, text: string) => {
     await update($, steps, list => list.filter(one => one.status === 'running'))
     await update($, talks, () => [])
     await update($, expanded, ids => ids.filter(id => id.startsWith('folder:')))
-    await update($, view, old => ({ ...old, stepId: '' }))
+    await update($, view, (old): View => ({ ...old, stepId: '', app: '' }))
   } catch {}
   await noteChat($, {
     asked: clean(text).trim().slice(0, MAX_CHAT),
@@ -509,16 +509,23 @@ export const register: Register = on => {
       const last = list.at(-1)
       // The chat window stands in front while words are newer than any step.
       const isTalk =
+        now.app === 'chat' ||
+        (now.app === '' &&
         !list.some(one => one.id === now.stepId) &&
         talk.asked + talk.reply !== '' &&
         last?.status !== 'running' &&
-        talk.changedAt > (last ? last.startedAt + Math.max(0, last.ms) : 0)
-      const found = list.findIndex(step => step.id === now.stepId)
-      const index = found === -1 ? list.length - 1 : found
-      const step = list[index]
+        talk.changedAt > (last ? last.startedAt + Math.max(0, last.ms) : 0))
+      // A pressed icon keeps to its own app's steps.
+      const isPinned = now.app !== '' && now.app !== 'chat'
+      const mine = isPinned ? list.filter(one => APP_OF[one.kind] === now.app) : list
+      const appName = APPS.find(([id]) => id === now.app)?.[1] ?? ''
+      const found = mine.findIndex(step => step.id === now.stepId)
+      const index = found === -1 ? mine.length - 1 : found
+      const step = mine[index]
       const isLive = found === -1
       const page = layoutOf(e.props.bodyColumns, e.props.scroll?.bodyRows ?? 44)
-      const go = (to: number) => show({ stepId: list[to]?.id ?? '' })
+      const onScreen = isTalk ? 'chat' : step ? APP_OF[step.kind] : now.app
+      const go = (to: number) => show({ stepId: mine[to]?.id ?? '' })
 
       return (
         <Box flexDirection="column" gap={1}>
@@ -550,7 +557,13 @@ export const register: Register = on => {
                   alt={`Claude at a desk with ${team.length} helpers`}
                 />
               </Box>
-              <Box key="screen" width={page.computer.columns} height={page.computer.rows}>
+              <Box
+                key="screen"
+                flexDirection="column"
+                width={page.computer.columns}
+                height={page.computer.rows + DOCK_ROWS}
+              >
+              <Box height={page.computer.rows}>
                 <Svg
                   source={drawn(
                     isTalk
@@ -562,10 +575,32 @@ export const register: Register = on => {
                             ? ''
                             : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
                           project,
+                          isPinned ? `Nothing in ${appName} for this task yet` : undefined,
                         ),
                   )}
                   alt={isTalk ? `Chat: ${talk.reply || talk.asked}` : step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
                 />
+              </Box>
+              <Box height={DOCK_ROWS} justifyContent="center" alignItems="center">
+                {APPS.map(([id, label]) => (
+                  <Button
+                    key={`app-${id}`}
+                    label={label}
+                    plain
+                    onPress={() => show({ app: id, stepId: '' })}
+                  >
+                    <Svg
+                      source={drawIcon(
+                        id,
+                        page.computer.columns,
+                        id === onScreen,
+                        id === 'chat' ? 0 : list.filter(one => APP_OF[one.kind] === id).length,
+                      )}
+                      alt={label}
+                    />
+                  </Button>
+                ))}
+              </Box>
               </Box>
             </Box>
           ) : (
@@ -586,25 +621,27 @@ export const register: Register = on => {
             <Text tabular>
               {isTalk
                 ? `Live: ${talk.phase === 'idle' ? 'your turn' : talk.phase === 'preparing' ? 'preparing a step' : talk.phase}`
-                : `${isLive ? 'Live' : 'Replay'}: step ${index + 1} of ${list.length}`}
+                : isPinned
+                  ? `${appName}: ${mine.length === 0 ? 'no steps yet' : `step ${index + 1} of ${mine.length}`}`
+                  : `${isLive ? 'Live' : 'Replay'}: step ${index + 1} of ${mine.length}`}
             </Text>
             <Box gap={1}>
-              {(isTalk ? list.length > 0 : index > 0) && (
+              {(isTalk ? now.app === '' && mine.length > 0 : index > 0) && (
                 <Button
                   key="back"
                   label="Back"
                   onPress={() => go(isTalk ? index : index - 1)}
                 />
               )}
-              {!isLive && index < list.length - 1 && (
+              {!isLive && index < mine.length - 1 && (
                 <Button key="next" label="Next" onPress={() => go(index + 1)} />
               )}
-              {!isLive && (
+              {(!isLive || now.app !== '') && (
                 <Button
                   key="follow"
                   label="Go live"
                   variant="primary"
-                  onPress={() => show({ stepId: '' })}
+                  onPress={() => show({ stepId: '', app: '' })}
                 />
               )}
             </Box>

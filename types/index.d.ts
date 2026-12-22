@@ -52,6 +52,9 @@ export type Talk = {
   at: number
 }
 
+/** The apps on Claude's computer, by their dock icons. */
+export type App = 'chat' | 'terminal' | 'editor' | 'browser' | 'helper' | 'tools'
+
 /** What the panel draws: the live values as they stood at the last paint. */
 export type Scene = { steps: Step[]; chat: Chat; talks: Talk[] }
 
@@ -79,6 +82,8 @@ export type View = {
   isStill: boolean
   /** The step the Computer tab stands on; empty follows the newest. */
   stepId: string
+  /** The app whose icon was pressed; empty to follow Claude from app to app. */
+  app: App | ''
 }
 
 declare module 'claude-code' {

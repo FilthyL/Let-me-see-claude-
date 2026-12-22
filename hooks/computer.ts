@@ -1,11 +1,10 @@
-import type { Chat, Explorer, Step } from '../types'
+import type { App, Chat, Explorer, Step } from '../types'
 import { inProject, rowsOf } from './explorer'
 import { hero, type Mood } from './hero'
 
-type App = 'chat' | 'terminal' | 'editor' | 'browser' | 'helper' | 'tools'
 type Line = { text: string; color: string }
 
-const APPS: readonly (readonly [App, string, string, string])[] = [
+export const APPS: readonly (readonly [App, string, string, string])[] = [
   ['chat', 'Chat', 'Hi', '#c25f3c'],
   ['terminal', 'Terminal', '>_', '#22272e'],
   ['editor', 'Editor', '{ }', '#2563c9'],
@@ -14,7 +13,7 @@ const APPS: readonly (readonly [App, string, string, string])[] = [
   ['tools', 'Tools', '***', '#a35a16'],
 ]
 
-const APP_OF: Record<Step['kind'], App> = {
+export const APP_OF: Record<Step['kind'], App> = {
   command: 'terminal',
   file: 'editor',
   web: 'browser',
@@ -32,6 +31,7 @@ export type Area = { w: number; h: number }
 const CELL_W = 8
 const CELL_H = 19
 const CHROME_ROWS = 10
+export const DOCK_ROWS = 4
 
 /** A box of the panel in its own cells, and the drawing that fills it. */
 export type Seat = { columns: number; rows: number; area: Area }
@@ -54,7 +54,7 @@ export const layoutOf = (bodyColumns: number, bodyRows: number) => {
       isRow: true,
       rows,
       office: seatOf(desk, rows),
-      computer: seatOf(columns - desk - 1, rows),
+      computer: seatOf(columns - desk - 1, rows - DOCK_ROWS),
     }
   }
   const desk = Math.round(rows * 0.4)
@@ -63,7 +63,7 @@ export const layoutOf = (bodyColumns: number, bodyRows: number) => {
     isRow: false,
     rows,
     office: seatOf(columns, desk),
-    computer: seatOf(columns, rows - desk - 1),
+    computer: seatOf(columns, rows - desk - 1 - DOCK_ROWS),
   }
 }
 
@@ -232,7 +232,7 @@ const frameOf = (
   explorer?: Explorer,
   file = '',
 ) => {
-  const { W, H } = unitsOf(area, 340, 360)
+  const { W, H } = unitsOf(area, 340, 300)
   // A narrow panel gives the explorer room only while a file is in hand.
   const side =
     !explorer || explorer.files.length === 0
@@ -243,22 +243,28 @@ const frameOf = (
           ? 122
           : 0
   const gap = side ? 8 : 0
-  const win = { x: 14 + side + gap, y: 60, w: W - 28 - side - gap, h: H - 60 - 74 }
+  const win = { x: 14 + side + gap, y: 60, w: W - 28 - side - gap, h: H - 60 - 12 }
   const files =
     explorer && side
       ? drawExplorer(explorer, { x: 14, y: 60, w: side, h: win.h }, file)
       : ''
   const slot = Math.min(66, (W - 20) / APPS.length)
   const dockX = (W - slot * APPS.length) / 2
-  const dockY = H - 60
-  const icons = APPS.map(([id, label, glyph, color], i) => {
-    const x = dockX + slot * i + slot / 2
-    const isOn = id === app
+  const dockY = H - 20
+  return { W, H, area, win, slot, dockX, dockY, icons: files }
+}
 
-    return `<g><rect x="${x - 17}" y="${dockY}" width="34" height="34" rx="9" fill="${color}" stroke="${isOn ? '#ffffff' : 'none'}" stroke-width="2"/><text x="${x}" y="${dockY + 22}" fill="#fff" font-size="12" text-anchor="middle" font-family="monospace" font-weight="700">${safe(glyph)}</text><text x="${x}" y="${dockY + 48}" fill="#fff" font-size="10" text-anchor="middle" opacity="${isOn ? 1 : 0.75}">${label}</text></g>`
-  }).join('')
+/** One icon of the dock, which a button of the panel holds. */
+export const drawIcon = (app: App, columns: number, isOn: boolean, count: number) => {
+  const [, label, glyph, color] = APPS.find(([id]) => id === app) ?? APPS[0]!
+  // Six share the row; a cell is at least this wide.
+  const w = Math.round(Math.max(40, Math.min(66, (columns * 7) / APPS.length - 6)))
+  const badge =
+    count > 0
+      ? `<rect x="43" y="0" width="${count > 9 ? 20 : 15}" height="14" rx="7" fill="#dfe6e8"/><text x="${count > 9 ? 53 : 50.5}" y="10.5" fill="#1b2a30" font-size="10" font-weight="700" text-anchor="middle">${Math.min(count, 99)}</text>`
+      : ''
 
-  return { W, H, area, win, slot, dockX, dockY, icons: files + icons }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${Math.round((w * 56) / 66)}" viewBox="0 0 66 56" font-family="system-ui, sans-serif"><rect width="66" height="56" rx="10" fill="${isOn ? '#2f6a9c' : '#1d4e79'}"/><rect x="16" y="4" width="34" height="34" rx="9" fill="${color}" stroke="${isOn ? '#ffffff' : 'none'}" stroke-width="2"/><text x="33" y="26" fill="#fff" font-size="12" text-anchor="middle" font-family="monospace" font-weight="700">${safe(glyph)}</text><text x="33" y="51" fill="#fff" font-size="11" text-anchor="middle">${label}</text>${badge}</svg>`
 }
 
 const page = (
@@ -320,12 +326,14 @@ export const drawComputer = (
   /** The helper whose step it is; empty for Claude itself. */
   owner = '',
   explorer?: Explorer,
+  /** What an empty desktop says. */
+  waiting = 'Waiting for the next step',
 ) => {
   const app = step ? APP_OF[step.kind] : undefined
   const frame = frameOf(area, app, explorer, step?.path)
   const { W, H, win, slot, dockX, dockY } = frame
 
-  let body = `${hero(W / 2, H / 2 - 30, 1.5, 'resting')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">Waiting for the next step</text>`
+  let body = `${hero(W / 2, H / 2 - 30, 1.5, 'resting')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">${safe(waiting)}</text>`
   if (step && app) {
     const chars = Math.floor((win.w - 28) / CHAR)
     const top = win.y + (app === 'browser' ? 66 : 36)

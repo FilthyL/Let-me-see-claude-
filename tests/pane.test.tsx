@@ -210,6 +210,7 @@ test('typing cannot move the panel: the box is first and drawings keep their siz
   const kinds = (await ui.findAll({}))
     .map(one => one.type)
     .filter(type => type === 'Input' || type === 'Svg')
+    .slice(0, 3)
   expect(kinds).toEqual(['Input', 'Svg', 'Svg'])
   for (const key of ['desk', 'screen']) {
     const box = (await ui.find({ key }))?.props as { height: number }
@@ -259,4 +260,29 @@ test('the computer tab fits one screen of the panel', async ($, on) => {
     expect(columns).toBe(bodyColumns - 1)
     await ui.unmount()
   }
+})
+
+test('the dock icons open their app, and Go live follows again', async ($, on) => {
+  const clock = mock.clock(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await $.tool.call({ tool: 'Bash', command: 'first command' })
+  await $.tool.call({ tool: 'Bash', command: 'second command' })
+  await $.tool.call({ tool: 'Write', file_path: '/a.ts', content: 'the file' })
+  await clock.advance(1_001)
+  const screen = async () => JSON.stringify((await ui.findAll({ type: 'Svg' }))[1]?.props)
+  expect(await screen()).toContain('the file')
+
+  await ui.press({ key: 'app-terminal' })
+  expect(await screen()).toContain('second command')
+  expect(await ui.find({ text: /Terminal: step 2 of 2/ })).toBeDefined()
+  await ui.press({ key: 'back' })
+  expect(await screen()).toContain('first command')
+  await ui.press({ key: 'app-browser' })
+  expect(await screen()).toContain('Nothing in Browser for this task yet')
+  await ui.press({ key: 'app-chat' })
+  expect(await screen()).toContain('Chat with you')
+  await ui.press({ key: 'follow' })
+  expect(await screen()).toContain('the file')
+  await ui.unmount()
 })
