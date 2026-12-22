@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Chat, Explorer, Helper, Step, Talk, Temp, View } from '../types'
-import { drawChat, drawComputer } from './computer'
+import { drawChat, drawComputer, still } from './computer'
 import { clean, cut, lookOf } from './describe'
 import { LIST, readExplorer, rowsOf } from './explorer'
 import { drawOffice } from './office'
@@ -11,7 +11,7 @@ const PANE = 'let-me-see'
 const TITLE = 'What Claude is doing'
 const MAX_STEPS = 100
 // A drawing may hold 100,000 characters in all; the rest is headroom.
-const MAX_TOTAL = 70_000
+const MAX_TOTAL = 45_000
 const MAX_OUTPUT = 6_000
 const MAX_FILES = 60
 const PREVIEW_LINES = 15
@@ -48,8 +48,8 @@ const expanded = atom({ plugin: 'let-me-see', key: 'expanded' } as const, [], {
 })
 const view = atom(
   { plugin: 'let-me-see', key: 'view' } as const,
-  { tab: 'computer', filter: 'all', isBrief: false, stepId: '' },
-  { shape: 'view-2' },
+  { tab: 'computer', filter: 'all', isBrief: false, isStill: false, stepId: '' },
+  { shape: 'view-3' },
 )
 
 const TABS = [
@@ -93,6 +93,39 @@ const RULES = [
 const took = (ms: number) =>
   ms < 0 ? '' : ms < 1_000 ? `${ms} ms` : `${(ms / 1_000).toFixed(1)} s`
 
+const scene = atom(
+  { plugin: 'let-me-see', key: 'scene' } as const,
+  {
+    steps: [],
+    chat: { phase: 'idle', asked: '', askedAt: 0, reply: '', changedAt: 0 },
+    talks: [],
+  },
+  { shape: 'scene-1' },
+)
+
+// Photosensitive safety: however fast steps and words come, the panel changes
+// at most this often, well under the three flashes a second that can harm.
+const PAINT_EVERY = 1_000
+let paintedAt = 0
+let isPaintDue = false
+
+const paint = ($: EngineInterface) => {
+  if (isPaintDue) return
+  isPaintDue = true
+  $.clock.after(Math.max(1, paintedAt + PAINT_EVERY - Date.now()), async () => {
+    isPaintDue = false
+    paintedAt = Date.now()
+    try {
+      const now = {
+        steps: await read($, steps),
+        chat: await read($, chat),
+        talks: await read($, talks),
+      }
+      await update($, scene, () => now)
+    } catch {}
+  })
+}
+
 /** Keeps the newest steps that fit. */
 const trim = (list: Step[]) => {
   let size = 0
@@ -132,21 +165,23 @@ const finish = async (
       ),
     )
   } catch {}
+  paint($)
 }
 
 const MAX_CHAT = 3_000
 // How often the words of a reply are drawn while they arrive.
-const REPLY_EVERY = 700
+const REPLY_EVERY = 1_000
 
 /** Notes where the conversation stands; a failed note never stops the reply. */
 const noteChat = async ($: EngineInterface, change: Partial<Chat>) => {
   try {
     await update($, chat, old => ({ ...old, ...change, changedAt: Date.now() }))
   } catch {}
+  paint($)
 }
 
-const MAX_TALKS = 60
-const MAX_TALK = 1_500
+const MAX_TALKS = 20
+const MAX_TALK = 1_200
 
 /** Adds one message to the conversation; a failed note stops nothing. */
 const noteTalk = async (
@@ -168,6 +203,7 @@ const noteTalk = async (
         .slice(-MAX_TALKS),
     )
   } catch {}
+  paint($)
 }
 
 /** A new message from the person: the panel lets go of the task before it. */
@@ -274,6 +310,7 @@ export const register: Register = on => {
         one.status === 'running' ? { ...one, status: 'stopped' as const } : one,
       ),
     )
+    paint($)
     void $.ui.open({ id: PANE, title: TITLE })
     void refreshTemp($)
     void refreshHelpers($)
@@ -371,7 +408,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'watch' }, async $ => {
-    await $.ui.open({ id: PANE, title: TITLE })
+    await $.ui.open({ id: PANE, title: TITLE, placement: 'full' })
 
     return { text: 'Panel opened.' }
   })
@@ -393,6 +430,7 @@ export const register: Register = on => {
       }
       await update($, steps, list => trim([...list, step]))
     } catch {}
+    paint($)
 
     let ran
     try {
@@ -414,9 +452,11 @@ export const register: Register = on => {
     const { Box, Text, Button, Code, Image, Progress, Input } = $.ui.resolve(e)
     // The terminal is the one surface that draws no Svg.
     const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
-    const list = await read($, steps)
+    const { steps: list, chat: talk, talks: said } = await read($, scene)
     const now = await read($, view)
+    const drawn = (svg: string) => (now.isStill ? still(svg) : svg)
     const open = await read($, expanded)
+    const isFull = e.props.placement === 'full'
     const show = (change: Partial<View>) =>
       update($, view, old => ({ ...old, ...change }))
     const toggle = (id: string) =>
@@ -462,11 +502,9 @@ export const register: Register = on => {
     }
 
     const computer = async () => {
-      const talk = await read($, chat)
       const team = (await read($, helpers)).filter(
         one => one.status === 'running' || one.startTime >= talk.askedAt,
       )
-      const said = await read($, talks)
       const project = await read($, explorer)
       const last = list.at(-1)
       // The chat window stands in front while words are newer than any step.
@@ -485,9 +523,8 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {Svg && (
             <Svg
-              source={drawOffice(list, team, e.props.bodyColumns, talk.phase, said)}
+              source={drawn(drawOffice(list, team, e.props.bodyColumns, talk.phase, said))}
               alt={`Claude at a desk with ${team.length} helpers`}
-              isInteractive
             />
           )}
           {!Svg &&
@@ -498,16 +535,15 @@ export const register: Register = on => {
             ))}
           {Svg ? (
             <Svg
-              source={isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
+              source={drawn(isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
                 step,
                 e.props.bodyColumns,
                 !step || step.agentId === ''
                   ? ''
                   : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
                 project,
-              )}
+              ))}
               alt={isTalk ? `Chat: ${talk.reply || talk.asked}` : step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
-              isInteractive
             />
           ) : (
             <Box flexDirection="column" borderStyle="round" paddingX={1}>
@@ -556,10 +592,6 @@ export const register: Register = on => {
               await $.prompt.submit({ text, asUser: true })
             }}
           />
-          <Text dimColor size="caption">
-            The commands and results are real. The desks, desktop, pointer and
-            typing are drawn: Claude works through commands, not a screen.
-          </Text>
         </Box>
       )
     }
@@ -921,11 +953,28 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box gap={1} flexWrap="wrap">
+          <Button
+            key="size"
+            label={isFull ? 'Back to side panel' : 'Open full window'}
+            variant="primary"
+            onPress={() =>
+              $.ui.open({
+                id: PANE,
+                title: TITLE,
+                ...(isFull ? {} : { placement: 'full' as const }),
+              })
+            }
+          />
+          <Button
+            key="still"
+            label={now.isStill ? 'Allow motion' : 'Stop motion'}
+            onPress={() => show({ isStill: !now.isStill })}
+          />
           {TABS.map(([tab, label]) => (
             <Button
               key={`tab-${tab}`}
-              label={label}
-              variant={now.tab === tab ? 'primary' : 'secondary'}
+              label={now.tab === tab ? `● ${label}` : label}
+              variant="secondary"
               onPress={() => show({ tab })}
             />
           ))}

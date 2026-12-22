@@ -52,6 +52,9 @@ export type Talk = {
   at: number
 }
 
+/** What the panel draws: the live values as they stood at the last paint. */
+export type Scene = { steps: Step[]; chat: Chat; talks: Talk[] }
+
 export type Explorer = {
   root: string
   branch: string
@@ -72,6 +75,8 @@ export type View = {
   tab: 'computer' | 'live' | 'screen' | 'access' | 'files'
   filter: 'all' | Kind
   isBrief: boolean
+  /** Nothing in the drawings moves. */
+  isStill: boolean
   /** The step the Computer tab stands on; empty follows the newest. */
   stepId: string
 }
@@ -82,6 +87,7 @@ declare module 'claude-code' {
       steps: Shaped<Step[]>
       helpers: Shaped<Helper[]>
       chat: Shaped<Chat>
+      scene: Shaped<Scene>
       talks: Shaped<Talk[]>
       explorer: Shaped<Explorer>
       temp: Shaped<Temp>

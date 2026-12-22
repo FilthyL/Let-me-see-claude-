@@ -26,7 +26,15 @@ The commands and results are real. The desks, desktop, pointer and typing are dr
 through commands, not a screen. Clicks inside a browser script are read from the script's text, so
 the list shows what the script says to do.
 
-If you close the panel, type `/watch` to open it again.
+**Open full window** gives the panel the whole window; Escape brings it back to the side. If you close
+it, type `/watch` to open it again.
+
+## Motion and flashing
+
+The panel is made with photosensitive epilepsy in mind. Every window has the same dark ground, nothing
+blinks on and off quickly, and the panel changes at most once a second however fast Claude works. **Stop motion** turns
+all animation off. This follows the WCAG limit of three flashes a second, but it is not a medical
+guarantee.
 
 Long input and output is shortened, and the oldest steps drop off as the list grows. The panel shows
 commands and output as they are, so a password in a command would be visible in it. It sends nothing

@@ -1,5 +1,5 @@
 import type { Chat, Helper, Step, Talk } from '../types'
-import { fit, moodOf, safe } from './computer'
+import { fit, moodOf, safe, sizeOf } from './computer'
 import { type Mood, worker } from './hero'
 
 const DOING: Record<Step['kind'], string> = {
@@ -22,7 +22,7 @@ export const drawOffice = (
   phase: Chat['phase'] = 'idle',
   talks: readonly Talk[] = [],
 ) => {
-  const W = Math.round(Math.max(340, Math.min(900, columns * 8)))
+  const { W, shown: wide } = sizeOf(columns)
   const isWide = W >= 480
   const mine = steps.filter(step => step.agentId === '')
   const step = mine.findLast(one => one.status === 'running') ?? mine.at(-1)
@@ -82,7 +82,7 @@ export const drawOffice = (
   const isFresh = mail && !steps.some(one => one.startedAt > mail.at + 1_500)
   const envelope =
     start && end && isFresh
-      ? `<g opacity="0"><animateTransform attributeName="transform" type="translate" from="${start.x} ${start.y}" to="${end.x} ${end.y}" dur="1.3s" repeatCount="4" fill="freeze"/><animate attributeName="opacity" values="1;1;0" keyTimes="0;0.85;1" dur="1.3s" repeatCount="4" fill="freeze"/><rect width="26" height="18" rx="3" fill="#fff" stroke="#85592f"/><path d="M1 2 L13 11 L25 2" fill="none" stroke="#85592f" stroke-width="1.6"/></g>`
+      ? `<g transform="translate(${end.x} ${end.y})"><animateTransform attributeName="transform" type="translate" from="${start.x} ${start.y}" to="${end.x} ${end.y}" dur="2.2s" repeatCount="2"/><rect width="26" height="18" rx="3" fill="#fff" stroke="#85592f"/><path d="M1 2 L13 11 L25 2" fill="none" stroke="#85592f" stroke-width="1.6"/></g>`
       : ''
   const desks = shown
     .map((one, i) => {
@@ -108,13 +108,8 @@ export const drawOffice = (
       const words = said
         ? `${isMine ? `To ${nameOf(said.to)}` : nameOf(said.from)}: ${said.text.replace(/\s+/g, ' ')}`
         : ''
-      // Only a helper that has just started pops in, not one drawn again.
-      const pop =
-        isOn && own.length <= 1
-          ? `<animateTransform attributeName="transform" type="scale" values="0;1.15;1" keyTimes="0;0.7;1" dur="0.5s" fill="freeze"/>`
-          : ''
 
-      return `<g transform="translate(${x} ${y})" opacity="${isOn ? 1 : 0.65}"><g>${pop}<rect width="${slot - 8}" height="${HELPER_H - 8}" rx="8" fill="#ffffff" fill-opacity="0.1" stroke="${isOn ? '#f3b843' : '#ffffff'}" stroke-opacity="${isOn ? 1 : 0.3}"/>${worker(44, 56, 0.72, isOn ? (last ? (last.status === 'running' ? moodOf(last) : 'thinking') : 'thinking') : one.status === 'completed' ? 'resting' : 'sad')}<text x="92" y="20" fill="#fff" font-size="12" font-weight="700">${safe(fit(one.name, chars))}</text><text x="92" y="38" fill="#fff" font-size="11.5">${safe(fit(one.task, chars))}</text><text x="92" y="56" fill="${isOn ? '#ffd98a' : '#d5dee8'}" font-size="11.5">${safe(fit(doing, chars))}</text>${words ? `<rect x="8" y="66" width="${slot - 24}" height="19" rx="8" fill="#fff"/><text x="16" y="80" fill="#1b2a30" font-size="11.5">${safe(fit(words, Math.floor((slot - 40) / 6.2)))}</text>` : ''}</g></g>`
+      return `<g transform="translate(${x} ${y})" opacity="${isOn ? 1 : 0.65}"><g><rect width="${slot - 8}" height="${HELPER_H - 8}" rx="8" fill="#ffffff" fill-opacity="0.1" stroke="${isOn ? '#f3b843' : '#ffffff'}" stroke-opacity="${isOn ? 1 : 0.3}"/>${worker(44, 56, 0.72, isOn ? (last ? (last.status === 'running' ? moodOf(last) : 'thinking') : 'thinking') : one.status === 'completed' ? 'resting' : 'sad')}<text x="92" y="20" fill="#fff" font-size="12" font-weight="700">${safe(fit(one.name, chars))}</text><text x="92" y="38" fill="#fff" font-size="11.5">${safe(fit(one.task, chars))}</text><text x="92" y="56" fill="${isOn ? '#ffd98a' : '#d5dee8'}" font-size="11.5">${safe(fit(doing, chars))}</text>${words ? `<rect x="8" y="66" width="${slot - 24}" height="19" rx="8" fill="#dfe6e8"/><text x="16" y="80" fill="#1b2a30" font-size="11.5">${safe(fit(words, Math.floor((slot - 40) / 6.2)))}</text>` : ''}</g></g>`
     })
     .join('')
   const rows = Math.ceil(shown.length / cols)
@@ -129,8 +124,8 @@ export const drawOffice = (
   const link = !isLinked
     ? ''
     : isWide
-      ? `<path d="M200 150 H216" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"><animate attributeName="stroke-dashoffset" from="9" to="0" dur="0.5s" repeatCount="indefinite"/></path>`
-      : `<path d="M60 216 V242" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"><animate attributeName="stroke-dashoffset" from="9" to="0" dur="0.5s" repeatCount="indefinite"/></path>`
+      ? `<path d="M200 150 H216" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
+      : `<path d="M60 216 V242" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="48" rx="10" fill="#fff"/><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#fff"/><text x="24" y="30" fill="#1b2a30" font-size="13" font-weight="700">${safe(fit(headline, bubbleChars))}</text><text x="24" y="48" fill="#41535b" font-size="12.5">${safe(fit(detail, bubbleChars))}</text><rect x="${seat - 90}" y="190" width="180" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, 190, 1.55, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${wide}" height="${Math.round((H * wide) / W)}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="48" rx="10" fill="#dfe6e8"/><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#dfe6e8"/><text x="24" y="30" fill="#1b2a30" font-size="13" font-weight="700">${safe(fit(headline, bubbleChars))}</text><text x="24" y="48" fill="#41535b" font-size="12.5">${safe(fit(detail, bubbleChars))}</text><rect x="${seat - 90}" y="190" width="180" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, 190, 1.55, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</svg>`
 }

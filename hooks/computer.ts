@@ -23,6 +23,25 @@ const APP_OF: Record<Step['kind'], App> = {
   chat: 'chat',
 }
 
+/** The size a drawing is laid out in, and the larger size it is shown at, so
+ *  its text stays readable in a narrow panel and grows in a full window. */
+export const sizeOf = (columns: number) => {
+  const shown = Math.round(Math.max(340, Math.min(1_400, columns * 8)))
+
+  return { shown, W: Math.round(Math.max(340, Math.min(860, shown / 1.25))) }
+}
+
+// Photosensitive safety. Every window has this one dark ground, so changing
+// from one to another never swings between dark and bright; nothing blinks; and
+// the module draws a changed scene at most once a second (PAINT_EVERY).
+const GROUND = '#171b21'
+const TITLE_BAR = '#2b313a'
+const EDGE = '#3a424d'
+
+/** The same drawing with nothing moving: every element rests at its end. */
+export const still = (svg: string) =>
+  svg.replace(/<animate(?:Transform)?\b[^>]*\/>/g, '')
+
 const LINE = 17
 const CHAR = 7.3
 
@@ -92,7 +111,7 @@ const contentOf = (step: Step, app: App): [Line[], Line[]] => {
     text === '' ? [] : text.split('\n').map(line => ({ text: line, color }))
   const result = plain(
     step.output,
-    step.status === 'failed' ? '#ff8b82' : app === 'terminal' ? '#b8c1cc' : '#3d4652',
+    step.status === 'failed' ? '#ff9b92' : '#b8c1cc',
   )
 
   if (app === 'terminal') {
@@ -110,30 +129,29 @@ const contentOf = (step: Step, app: App): [Line[], Line[]] => {
         .slice(1)
         .map(line => ({
           text: line,
-          color: line.startsWith('-') ? '#b42318' : '#18794e',
+          color: line.startsWith('-') ? '#ff9b92' : '#7ee2a0',
         })),
       [],
     ]
   }
-  if (step.actions.length > 0) return [plain(step.actions.join('\n'), '#1f4f9e'), result]
+  if (step.actions.length > 0) return [plain(step.actions.join('\n'), '#9cc4ff'), result]
   // Reading a file: the file itself is what a person would look at.
   if (step.tool === 'Read' && result.length > 0) return [[], result]
 
-  return [plain(step.input, '#1f4f9e'), result]
+  return [plain(step.input, '#9cc4ff'), result]
 }
 
 const CHANGE: Record<string, readonly [string, string]> = {
-  new: ['#18794e', 'N'],
-  changed: ['#9a6700', 'M'],
-  deleted: ['#b42318', 'D'],
+  new: ['#7ee2a0', 'N'],
+  changed: ['#f0c36a', 'M'],
+  deleted: ['#ff9b92', 'D'],
 }
 
-/** The file explorer window. With `isOpening`, its rows drop open in turn. */
+/** The file explorer window. */
 const drawExplorer = (
   explorer: Explorer,
   box: { x: number; y: number; w: number; h: number },
   file: string,
-  isOpening: boolean,
 ) => {
   const active = inProject(file, explorer.root)
   const isOutside = active.startsWith('/')
@@ -149,23 +167,20 @@ const drawExplorer = (
       const y = box.y + 60 + i * 16
       const x = box.x + 8 + row.depth * 10
       const isHere = row.path === active
-      const [color, mark] = CHANGE[row.change] ?? ['#27303b', '']
+      const [color, mark] = CHANGE[row.change] ?? ['#e6eaef', '']
       const room = chars - Math.floor((row.depth * 10) / 6.6) - (mark ? 2 : 0)
-      const drop = isOpening
-        ? `<animate attributeName="opacity" from="0" to="1" begin="${(0.25 + i * 0.05).toFixed(2)}s" dur="0.12s" fill="freeze"/>`
-        : ''
       const icon = row.isFolder
         ? `<path d="M${x} ${y - 9} h4 l1.5 2 h5 v7.5 h-10.5 Z" fill="${row.isOpen ? '#f3b843' : '#c9963a'}"/>`
         : `<path d="M${x + 1} ${y - 9.5} h5.5 l2.5 2.5 v7.5 h-8 Z" fill="#fff" stroke="#7d8894"/>`
 
-      return `<g opacity="${isOpening ? 0 : 1}">${drop}${isHere ? `<rect x="${box.x + 3}" y="${y - 12}" width="${box.w - 6}" height="16" rx="4" fill="#cfe0f7"/>` : ''}${icon}<text x="${x + 14}" y="${y}" font-size="11" fill="${color}" font-weight="${isHere ? 700 : 400}">${safe(fit(row.name, Math.max(4, room)))}</text>${mark ? `<text x="${box.x + box.w - 8}" y="${y}" font-size="11" font-weight="700" fill="${color}" text-anchor="end">${mark}</text>` : ''}</g>`
+      return `<g>${isHere ? `<rect x="${box.x + 3}" y="${y - 12}" width="${box.w - 6}" height="16" rx="4" fill="#2f4a6e"/>` : ''}${icon}<text x="${x + 14}" y="${y}" font-size="11" fill="${color}" font-weight="${isHere ? 700 : 400}">${safe(fit(row.name, Math.max(4, room)))}</text>${mark ? `<text x="${box.x + box.w - 8}" y="${y}" font-size="11" font-weight="700" fill="${color}" text-anchor="end">${mark}</text>` : ''}</g>`
     })
     .join('')
   const outside = isOutside
-    ? `<text x="${box.x + 8}" y="${box.y + box.h - 24}" font-size="10" fill="#6b7480">Outside the project</text><text x="${box.x + 8}" y="${box.y + box.h - 9}" font-size="11" font-weight="700" fill="#27303b">${safe(fit(active.split('/').pop() ?? '', chars + 2))}</text>`
+    ? `<text x="${box.x + 8}" y="${box.y + box.h - 24}" font-size="10" fill="#9aa5b1">Outside the project</text><text x="${box.x + 8}" y="${box.y + box.h - 9}" font-size="11" font-weight="700" fill="#e6eaef">${safe(fit(active.split('/').pop() ?? '', chars + 2))}</text>`
     : ''
 
-  return `<g><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="#fbfcfd" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${box.x} ${box.y + 26} V${box.y + 10} a10 10 0 0 1 10 -10 H${box.x + box.w - 10} a10 10 0 0 1 10 10 V${box.y + 26} Z" fill="#dfe5ec"/><text x="${box.x + 10}" y="${box.y + 17}" fill="#27303b" font-size="12" font-weight="600">Files</text><text x="${box.x + 8}" y="${box.y + 40}" fill="#41535b" font-size="10.5">${safe(fit([explorer.branch.split('/').pop(), explorer.commit.split(' ')[0]].filter(Boolean).join(' @ ') || 'No version yet', chars + 2))}</text>${list}${outside}</g>`
+  return `<g><rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="10" fill="${GROUND}" stroke="${EDGE}"/><path d="M${box.x} ${box.y + 26} V${box.y + 10} a10 10 0 0 1 10 -10 H${box.x + box.w - 10} a10 10 0 0 1 10 10 V${box.y + 26} Z" fill="${TITLE_BAR}"/><text x="${box.x + 10}" y="${box.y + 17}" fill="#e6eaef" font-size="12" font-weight="600">Files</text><text x="${box.x + 8}" y="${box.y + 40}" fill="#b8c1cc" font-size="10.5">${safe(fit([explorer.branch.split('/').pop(), explorer.commit.split(' ')[0]].filter(Boolean).join(' @ ') || 'No version yet', chars + 2))}</text>${list}${outside}</g>`
 }
 
 const frameOf = (
@@ -173,9 +188,8 @@ const frameOf = (
   app: App | undefined,
   explorer?: Explorer,
   file = '',
-  isOpening = false,
 ) => {
-  const W = Math.round(Math.max(340, Math.min(900, columns * 8)))
+  const { W, shown } = sizeOf(columns)
   const H = Math.round(Math.max(380, Math.min(580, W * 0.72)))
   // A narrow panel gives the explorer room only while a file is in hand.
   const side =
@@ -190,7 +204,7 @@ const frameOf = (
   const win = { x: 14 + side + gap, y: 60, w: W - 28 - side - gap, h: H - 60 - 74 }
   const files =
     explorer && side
-      ? drawExplorer(explorer, { x: 14, y: 60, w: side, h: win.h }, file, isOpening)
+      ? drawExplorer(explorer, { x: 14, y: 60, w: side, h: win.h }, file)
       : ''
   const slot = Math.min(66, (W - 20) / APPS.length)
   const dockX = (W - slot * APPS.length) / 2
@@ -202,16 +216,16 @@ const frameOf = (
     return `<g><rect x="${x - 17}" y="${dockY}" width="34" height="34" rx="9" fill="${color}" stroke="${isOn ? '#ffffff' : 'none'}" stroke-width="2"/><text x="${x}" y="${dockY + 22}" fill="#fff" font-size="12" text-anchor="middle" font-family="monospace" font-weight="700">${safe(glyph)}</text><text x="${x}" y="${dockY + 48}" fill="#fff" font-size="10" text-anchor="middle" opacity="${isOn ? 1 : 0.75}">${label}</text></g>`
   }).join('')
 
-  return { W, H, win, slot, dockX, dockY, icons: files + icons }
+  return { W, H, shown, win, slot, dockX, dockY, icons: files + icons }
 }
 
 const page = (
-  { W, H, icons }: ReturnType<typeof frameOf>,
+  { W, H, shown, icons }: ReturnType<typeof frameOf>,
   title: string,
   corner: string,
   body: string,
 ) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">${safe(title)}</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${corner}</text>${icons}${body}</svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${shown}" height="${Math.round((H * shown) / W)}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">${safe(title)}</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${corner}</text>${icons}${body}</svg>`
 
 /** The desktop with the chat window open. It is drawn in place, with no opening
  *  motion, since it is drawn again as each few words of a reply arrive. */
@@ -243,7 +257,7 @@ export const drawChat = (chat: Chat, columns: number, explorer?: Explorer) => {
   const dots = [0, 1, 2]
     .map(
       i =>
-        `<circle cx="${left + 16 + i * 14}" cy="${top + (reply.length ? replyH + 14 : 14)}" r="4" fill="#d97757"><animate attributeName="opacity" values="0.25;1;0.25" dur="1s" begin="${i * 0.2}s" repeatCount="indefinite"/></circle>`,
+        `<circle cx="${left + 16 + i * 14}" cy="${top + (reply.length ? replyH + 14 : 14)}" r="4" fill="#d97757"><animate attributeName="opacity" values="0.5;1;0.5" dur="2.6s" begin="${(i * 0.4).toFixed(1)}s" repeatCount="indefinite"/></circle>`,
     )
     .join('')
   const says = {
@@ -252,7 +266,7 @@ export const drawChat = (chat: Chat, columns: number, explorer?: Explorer) => {
     writing: 'Writing to you',
     preparing: 'Preparing the next step',
   }[chat.phase]
-  const body = `<rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="#f4f6f8" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="#dfe5ec"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="#27303b" font-size="12" font-weight="600">Chat with you</text>${youH ? `<rect x="${win.x + win.w - 12 - bubbleW}" y="${youTop}" width="${bubbleW}" height="${youH}" rx="9" fill="#2563c9"/>${text(you, win.x + win.w - bubbleW, youTop + 19, '#ffffff')}` : ''}${reply.length ? `<rect x="${left}" y="${top}" width="${bubbleW}" height="${replyH}" rx="9" fill="#ffffff" stroke="#d5dce4"/>${text(reply, left + 12, top + 19, '#27303b')}` : ''}${isBusy ? dots : ''}${hero(win.x + 40, win.y, 0.52, CHAT_MOOD[chat.phase])}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${says}</text>`
+  const body = `<rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${GROUND}" stroke="${EDGE}"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${TITLE_BAR}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="#e6eaef" font-size="12" font-weight="600">Chat with you</text>${youH ? `<rect x="${win.x + win.w - 12 - bubbleW}" y="${youTop}" width="${bubbleW}" height="${youH}" rx="9" fill="#24508f"/>${text(you, win.x + win.w - bubbleW, youTop + 19, '#ffffff')}` : ''}${reply.length ? `<rect x="${left}" y="${top}" width="${bubbleW}" height="${replyH}" rx="9" fill="#262d36"/>${text(reply, left + 12, top + 19, '#e6eaef')}` : ''}${isBusy ? dots : ''}${hero(win.x + 40, win.y, 0.52, CHAT_MOOD[chat.phase])}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${says}</text>`
 
   return page(frame, "Claude's computer", '', body)
 }
@@ -266,12 +280,11 @@ export const drawComputer = (
   explorer?: Explorer,
 ) => {
   const app = step ? APP_OF[step.kind] : undefined
-  const frame = frameOf(columns, app, explorer, step?.path, step?.kind === 'file')
+  const frame = frameOf(columns, app, explorer, step?.path)
   const { W, H, win, slot, dockX, dockY } = frame
 
   let body = `${hero(W / 2, H / 2 - 30, 1.5, 'resting')}<text x="${W / 2}" y="${H / 2}" fill="#fff" font-size="15" text-anchor="middle">Waiting for the next step</text>`
   if (step && app) {
-    const isDark = app === 'terminal'
     const chars = Math.floor((win.w - 28) / CHAR)
     const top = win.y + (app === 'browser' ? 66 : 36)
     const rows = Math.floor((win.y + win.h - top - 26) / LINE)
@@ -280,58 +293,65 @@ export const drawComputer = (
       lines.flatMap(line =>
         wrap(line.text, chars).map(text => ({ text, color: line.color })),
       )
-    const more = { text: '...', color: isDark ? '#8a94a0' : '#6b7480' }
+    const more = { text: '...', color: '#9aa5b1' }
     const short = (lines: Line[], max: number) =>
       lines.length <= max ? lines : [...lines.slice(0, Math.max(0, max - 1)), more]
     const answers = spread(answer)
     const room = answers.length > 0 ? Math.max(3, Math.ceil(rows * 0.45)) : rows
     const input = short(spread(typed), Math.max(room, rows - answers.length - 1))
     const output = short(answers, rows - input.length - (input.length ? 1 : 0))
-    // Each line is uncovered left to right, as if typed: at most 1.6 s in all.
-    const each = Math.min(0.45, 1.6 / Math.max(1, input.length))
-    const start = 0.7
+    // While a step runs, its lines are uncovered left to right, as if typed.
+    // A step that has ended is drawn whole, so its words never go and return.
+    const isRunning = step.status === 'running'
+    const each = Math.min(0.6, 2 / Math.max(1, input.length))
+    const total = 0.8 + each * input.length
     const typedSvg = input
       .map((line, i) => {
         const y = top + LINE * i
-        const from = (start + each * i).toFixed(2)
+        const text = `x="${win.x + 14}" y="${y + 12}" fill="${line.color}" class="m">${safe(line.text)}</text>`
+        if (!isRunning) return `<text ${text}`
+        const from = ((0.8 + each * i) / total).toFixed(3)
+        const to = Math.min(1, (0.8 + each * (i + 1)) / total).toFixed(3)
 
-        return `<clipPath id="c${i}"><rect x="${win.x}" y="${y - 2}" height="${LINE + 2}" width="0"><animate attributeName="width" from="0" to="${win.w}" begin="${from}s" dur="${each.toFixed(2)}s" fill="freeze"/></rect></clipPath><text clip-path="url(#c${i})" x="${win.x + 14}" y="${y + 12}" fill="${line.color}" class="m">${safe(line.text)}</text>`
+        return `<clipPath id="c${i}"><rect x="${win.x}" y="${y - 2}" height="${LINE + 2}" width="${win.w}"><animate attributeName="width" values="0;0;${win.w};${win.w}" keyTimes="0;${from};${to};1" dur="${total.toFixed(2)}s"/></rect></clipPath><text clip-path="url(#c${i})" ${text}`
       })
       .join('')
-    const shownAt = start + each * input.length + 0.15
     const outTop = top + LINE * (input.length + (input.length ? 1 : 0))
     const outSvg = output
       .map(
         (line, i) =>
-          `<text x="${win.x + 14}" y="${outTop + LINE * i + 12}" fill="${line.color}" class="m" opacity="0">${safe(line.text)}<set attributeName="opacity" to="1" begin="${(shownAt + i * 0.05).toFixed(2)}s" fill="freeze"/></text>`,
+          `<text x="${win.x + 14}" y="${outTop + LINE * i + 12}" fill="${line.color}" class="m">${safe(line.text)}</text>`,
       )
       .join('')
     const caretY = outTop + LINE * output.length
     const caret =
-      step.status === 'running'
-        ? `<rect x="${win.x + 14}" y="${Math.min(caretY, win.y + win.h - 40)}" width="8" height="14" fill="${isDark ? '#7ee2a0' : '#1f4f9e'}"><animate attributeName="opacity" values="1;0;1" dur="1s" repeatCount="indefinite"/></rect>`
+      isRunning
+        ? `<rect x="${win.x + 14}" y="${Math.min(caretY, win.y + win.h - 40)}" width="8" height="14" fill="#7ee2a0"/>`
         : ''
     const [state, stateColor] =
       step.status === 'running'
-        ? ['Working...', '#b7791f']
+        ? ['Working...', '#f0c36a']
         : step.status === 'done'
-          ? ['Done', '#18794e']
+          ? ['Done', '#7ee2a0']
           : step.status === 'failed'
-            ? ['Failed', '#b42318']
-            : ['Stopped', '#6b7480']
+            ? ['Failed', '#ff9b92']
+            : ['Stopped', '#b8c1cc']
     const address =
       /https?:\/\/[^\s'"`)]+/.exec(step.input)?.[0] ?? step.title
     const bar =
       app === 'browser'
-        ? `<rect x="${win.x + 10}" y="${win.y + 32}" width="${win.w - 20}" height="22" rx="11" fill="#e9edf2"/><text x="${win.x + 22}" y="${win.y + 47}" fill="#3d4652" class="m">${safe(fit(address, chars - 4))}</text>`
+        ? `<rect x="${win.x + 10}" y="${win.y + 32}" width="${win.w - 20}" height="22" rx="11" fill="${TITLE_BAR}"/><text x="${win.x + 22}" y="${win.y + 47}" fill="#e6eaef" class="m">${safe(fit(address, chars - 4))}</text>`
         : ''
     const at = APPS.findIndex(([id]) => id === app)
     const fromX = dockX + slot * at + slot / 2
     const toX = win.x + win.w * 0.72
     const toY = win.y + win.h * 0.6
-    const pointer = `<g transform="translate(${toX} ${toY})"><animateTransform attributeName="transform" type="translate" values="${W * 0.5} ${H * 0.45};${fromX} ${dockY + 16};${fromX} ${dockY + 16};${toX} ${toY}" keyTimes="0;0.4;0.6;1" dur="1.1s" fill="freeze"/><path d="M0 0 L0 17 L4.5 13 L7.5 20 L10.5 18.7 L7.5 12 L13 12 Z" fill="#fff" stroke="#111" stroke-width="1.2"/></g><circle cx="${fromX}" cy="${dockY + 16}" r="4" fill="none" stroke="#fff" stroke-width="2" opacity="0"><animate attributeName="opacity" values="0;1;0" begin="0.45s" dur="0.35s"/><animate attributeName="r" values="4;22" begin="0.45s" dur="0.35s"/></circle>`
+    const travel = isRunning
+      ? `<animateTransform attributeName="transform" type="translate" values="${W * 0.5} ${H * 0.45};${fromX} ${dockY + 16};${fromX} ${dockY + 16};${toX} ${toY}" keyTimes="0;0.4;0.6;1" dur="1.6s"/>`
+      : ''
+    const pointer = `<g transform="translate(${toX} ${toY})">${travel}<path d="M0 0 L0 17 L4.5 13 L7.5 20 L10.5 18.7 L7.5 12 L13 12 Z" fill="#fff" stroke="#111" stroke-width="1.2"/></g>`
 
-    body = `<g><rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${isDark ? '#171b21' : '#fbfcfd'}" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${isDark ? '#2b313a' : '#dfe5ec'}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="${isDark ? '#e6eaef' : '#27303b'}" font-size="12" font-weight="600">${safe(fit(step.title, Math.floor((win.w - 80) / 7)))}</text>${bar}${typedSvg}${outSvg}${caret}<text x="${win.x + win.w - 14}" y="${win.y + win.h - 10}" text-anchor="end" font-size="12" font-weight="700" fill="${isDark ? '#e6eaef' : stateColor}">${state}</text></g>${hero(win.x + 40, win.y, 0.52, moodOf(step))}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${SAYS[step.status]}</text>${pointer}`
+    body = `<g><rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${GROUND}" stroke="${EDGE}"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${TITLE_BAR}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="#e6eaef" font-size="12" font-weight="600">${safe(fit(step.title, Math.floor((win.w - 80) / 7)))}</text>${bar}${typedSvg}${outSvg}${caret}<text x="${win.x + win.w - 14}" y="${win.y + win.h - 10}" text-anchor="end" font-size="12" font-weight="700" fill="${stateColor}">${state}</text></g>${hero(win.x + 40, win.y, 0.52, moodOf(step))}<text x="${win.x + 82}" y="${win.y - 10}" fill="#fff" font-size="12">${SAYS[step.status]}</text>${pointer}`
   }
 
   return page(

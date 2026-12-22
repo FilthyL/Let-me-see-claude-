@@ -18,9 +18,14 @@ const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 test('every tab draws on every surface', async ($, on) => {
-  mock.clock(on, { now: 0 })
+  const clock = mock.clock(on, { now: 0 })
   on('command.register', () => ({ value: { command: 'watch' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const opened: unknown[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.placement)
+
+    return { value: { isPlaced: true } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('fs.read', () => ({ value: { base64: PNG } }) as never)
   on('agent.list', () => ({
@@ -77,6 +82,7 @@ test('every tab draws on every surface', async ($, on) => {
     new_string: 'two',
   })
 
+  await clock.advance(1_001)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     const has = async (...texts: RegExp[]) => {
@@ -85,6 +91,8 @@ test('every tab draws on every surface', async ($, on) => {
           throw new Error(`${surface}: no ${text}`)
     }
 
+    await ui.press({ key: 'size' })
+    expect(opened.at(-1)).toBe('full')
     await has(/Live: step 3 of 3/)
     if (surface === 'terminal') await has(/Helper Explore: Read the docs \(running\)/)
     else expect(await ui.find({ type: 'Svg' })).toBeDefined()
@@ -125,6 +133,7 @@ test('every tab draws on every surface', async ($, on) => {
 })
 
 test('thinking and writing show while there are no steps', async ($, on) => {
+  const clock = mock.clock(on)
   on('tool.call', () => ({ result: {}, text: 'old result' }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('agent.report', (_, e) => ({ text: e.text }))
@@ -138,6 +147,7 @@ test('thinking and writing show while there are no steps', async ($, on) => {
   })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const has = async (text: RegExp) => {
+    await clock.advance(1_001)
     if (!(await ui.find({ type: 'Text', text }))) throw new Error(`no ${text}`)
   }
 
@@ -159,11 +169,33 @@ test('thinking and writing show while there are no steps', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'old command' })
   await has(/Live: step 1 of 1/)
   await ui.input({ key: 'say', text: 'typed in the panel' })
+  await clock.advance(1_001)
   const after = JSON.stringify(await ui.findAll({ type: 'Svg' }))
   expect(after).toContain('typed in the panel')
   expect(after).not.toContain('hi there')
   expect(after).not.toContain('old command')
   await ui.press({ key: 'tab-live' })
   await has(/0 steps/)
+  await ui.unmount()
+})
+
+test('fast steps change the panel once a second, and motion can stop', async ($, on) => {
+  const clock = mock.clock(on)
+  on('tool.call', () => ({ result: {}, text: 'ok' }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const draw = async () => JSON.stringify(await ui.findAll({ type: 'Svg' }))
+
+  await $.tool.call({ tool: 'Bash', command: 'first' })
+  await clock.advance(1_001)
+  const before = await draw()
+  for (let i = 0; i < 10; i++) await $.tool.call({ tool: 'Bash', command: `quick ${i}` })
+  await clock.settle()
+  expect(await draw()).toBe(before)
+  await clock.advance(1_001)
+  expect(await draw()).toContain('quick 9')
+
+  expect(await draw()).toContain('<animate')
+  await ui.press({ key: 'still' })
+  expect(await draw()).not.toContain('<animate')
   await ui.unmount()
 })
