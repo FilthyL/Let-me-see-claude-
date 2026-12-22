@@ -46,10 +46,10 @@ test('every tab draws on every surface', async ($, on) => {
 
     return { value: { value: values[e.key], version: 1 } } as never
   })
-  on('process.run', () => ({
+  on('process.run', (_, e) => ({
     value: {
       exitCode: 0,
-      stdout: '1.0\t10:00\t5\t/tmp/old.txt\n2.0\t10:01\t7000\t/tmp/shot.png\n',
+      stdout: e.argv[0] === 'sh' ? '/x\u0001main\u0001abc123 First\u0001 M src/deep/app.ts\n?? new.md\u0001README.md\nsrc/deep/app.ts\nlib/a.ts\n' : '1.0\t10:00\t5\t/tmp/old.txt\n2.0\t10:01\t7000\t/tmp/shot.png\n',
       stderr: '',
       isStdoutTruncated: false,
       isStderrTruncated: false,
@@ -114,8 +114,48 @@ test('every tab draws on every surface', async ($, on) => {
     await ui.press({ key: 'tab-access' })
     await has(/mode: auto/, /safety check/, /Bash\(rm:\*\)/, /Calendar/, /connected/)
     await ui.press({ key: 'tab-files' })
-    await has(/2 files/, /7 KB/)
+    await has(/2 files/, /7 KB/, /main at abc123 First/, /app\.ts/, /changed/, /new\.md/)
+    expect(await ui.find({ type: 'Text', text: /a\.ts/ })).toBeUndefined()
+    await ui.press({ key: 'folder-lib' })
+    await has(/a\.ts/)
+    await ui.press({ key: 'folder-lib' })
     await ui.press({ key: 'tab-computer' })
     await ui.unmount()
   }
+})
+
+test('thinking and writing show while there are no steps', async ($, on) => {
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('agent.report', (_, e) => ({ text: e.text }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('turn.step', async function* (_, e) {
+    yield { kind: 'text', index: 0, text: 'Hello from ' } as never
+    yield { kind: 'text', index: 0, text: 'Claude' } as never
+
+    return { turnId: e.turnId, index: 0, answer: 'Hello from Claude', toolUses: [] } as never
+  })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const has = async (text: RegExp) => {
+    if (!(await ui.find({ type: 'Text', text }))) throw new Error(`no ${text}`)
+  }
+
+  await $.prompt.submit({ text: 'hi there' } as never)
+  await $.turn.start({ text: 'hi there', turnId: 't1' })
+  await has(/Live: thinking/)
+  const seen: string[] = []
+  for await (const chunk of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 }))
+    if (chunk.kind === 'text') seen.push(chunk.text)
+  expect(seen.join('')).toBe('Hello from Claude')
+  await has(/Live: writing/)
+  const svgs = await ui.findAll({ type: 'Svg' })
+  expect(JSON.stringify(svgs)).toContain('Hello from Claude')
+  expect(JSON.stringify(svgs)).toContain('hi there')
+  await $.turn.complete({ turnId: 't1', reason: 'answer', text: 'Hello from Claude' } as never)
+  await has(/Live: your turn/)
+  await has(/You to Claude/)
+  await has(/Claude to You/)
+  await ui.input({ key: 'say', text: 'typed in the panel' })
+  await has(/typed in the panel/)
+  await ui.unmount()
 })

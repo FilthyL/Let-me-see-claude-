@@ -59,7 +59,7 @@ export const actionsIn = (text: string) => {
   )
 }
 
-type Look = Pick<Step, 'kind' | 'icon' | 'title' | 'format' | 'input' | 'actions'>
+type Look = Pick<Step, 'kind' | 'icon' | 'title' | 'format' | 'input' | 'actions' | 'path'>
 
 /** How one tool call reads to a person. */
 export const lookOf = (e: object): Look => {
@@ -83,6 +83,7 @@ export const lookOf = (e: object): Look => {
     format: 'text',
     input: cut(clean(all), MAX_INPUT),
     actions: [],
+    path: clean(String(a.file_path ?? a.notebook_path ?? '')).slice(0, 400),
     ...more,
   })
 

@@ -1,4 +1,4 @@
-export type Kind = 'command' | 'file' | 'web' | 'agent' | 'other'
+export type Kind = 'command' | 'file' | 'web' | 'agent' | 'other' | 'chat'
 
 export type Step = {
   id: string
@@ -17,6 +17,8 @@ export type Step = {
   status: 'running' | 'done' | 'failed' | 'stopped'
   format: 'bash' | 'diff' | 'text'
   input: string
+  /** The file the step reads or changes; empty for none. */
+  path: string
   /** Browser actions (clicks, typing, page loads) written in the step's script. */
   actions: string[]
   output: string
@@ -28,6 +30,32 @@ export type Helper = {
   task: string
   status: string
   startTime: number
+}
+
+/** What Claude is doing in the conversation itself, between its steps. */
+export type Chat = {
+  phase: 'idle' | 'thinking' | 'writing' | 'preparing'
+  asked: string
+  reply: string
+  /** When the message or the latest words of the reply came. */
+  changedAt: number
+}
+
+/** One message: `you`, a helper's id, or empty for Claude, to another. */
+export type Talk = {
+  id: string
+  from: string
+  to: string
+  text: string
+  at: number
+}
+
+export type Explorer = {
+  root: string
+  branch: string
+  commit: string
+  total: number
+  files: { path: string; change: string }[]
 }
 
 export type Temp = {
@@ -51,6 +79,9 @@ declare module 'claude-code' {
     'let-me-see': {
       steps: Shaped<Step[]>
       helpers: Shaped<Helper[]>
+      chat: Shaped<Chat>
+      talks: Shaped<Talk[]>
+      explorer: Shaped<Explorer>
       temp: Shaped<Temp>
       expanded: Shaped<string[]>
       view: Shaped<View>

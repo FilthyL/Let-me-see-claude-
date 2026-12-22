@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Helper, Step, Temp, View } from '../types'
-import { drawComputer } from './computer'
+import type { Chat, Explorer, Helper, Step, Talk, Temp, View } from '../types'
+import { drawChat, drawComputer } from './computer'
 import { clean, cut, lookOf } from './describe'
+import { LIST, readExplorer, rowsOf } from './explorer'
 import { drawOffice } from './office'
 
 const PANE = 'let-me-see'
@@ -19,11 +20,24 @@ const PREVIEW_CHARS = 1_200
 const MAX_PICTURE = 2_000_000
 
 const steps = atom({ plugin: 'let-me-see', key: 'steps' } as const, [], {
-  shape: 'steps-3',
+  shape: 'steps-4',
 })
 const helpers = atom({ plugin: 'let-me-see', key: 'helpers' } as const, [], {
   shape: 'helpers-1',
 })
+const chat = atom(
+  { plugin: 'let-me-see', key: 'chat' } as const,
+  { phase: 'idle', asked: '', reply: '', changedAt: 0 },
+  { shape: 'chat-1' },
+)
+const talks = atom({ plugin: 'let-me-see', key: 'talks' } as const, [], {
+  shape: 'talks-1',
+})
+const explorer = atom(
+  { plugin: 'let-me-see', key: 'explorer' } as const,
+  { root: '', branch: '', commit: '', total: 0, files: [] },
+  { shape: 'explorer-1' },
+)
 const temp = atom(
   { plugin: 'let-me-see', key: 'temp' } as const,
   { total: 0, files: [], pictures: [], error: '' },
@@ -43,7 +57,7 @@ const TABS = [
   ['live', 'All steps'],
   ['screen', 'Screen'],
   ['access', 'Allowed'],
-  ['files', 'Temp files'],
+  ['files', 'Files'],
 ] as const
 
 const KINDS = [
@@ -117,6 +131,63 @@ const finish = async (
         ),
       ),
     )
+  } catch {}
+}
+
+const MAX_CHAT = 3_000
+// How often the words of a reply are drawn while they arrive.
+const REPLY_EVERY = 700
+
+/** Notes where the conversation stands; a failed note never stops the reply. */
+const noteChat = async ($: EngineInterface, change: Partial<Chat>) => {
+  try {
+    await update($, chat, old => ({ ...old, ...change, changedAt: Date.now() }))
+  } catch {}
+}
+
+const MAX_TALKS = 60
+const MAX_TALK = 1_500
+
+/** Adds one message to the conversation; a failed note stops nothing. */
+const noteTalk = async (
+  $: EngineInterface,
+  from: string,
+  to: string,
+  text: string,
+) => {
+  const said = cut(clean(text).trim(), MAX_TALK)
+  if (said === '') return
+  try {
+    const at = Date.now()
+    await update($, talks, list =>
+      [...list, { id: `${at}-${list.at(-1)?.id.length ?? 0}-${from}-${to}`, from, to, text: said, at } satisfies Talk]
+        // Two messages of one moment still need an address each.
+        .map((one, i, all) =>
+          all.findIndex(other => other.id === one.id) === i ? one : { ...one, id: `${one.id}+` },
+        )
+        .slice(-MAX_TALKS),
+    )
+  } catch {}
+}
+
+const noteAsked = async ($: EngineInterface, text: string) => {
+  await noteChat($, { asked: clean(text).trim().slice(0, MAX_CHAT), reply: '' })
+  await noteTalk($, 'you', '', text)
+}
+
+const refreshExplorer = async ($: EngineInterface) => {
+  try {
+    const ran = await $.process.run(LIST, { timeoutMs: 10_000 })
+    const read1 = readExplorer(ran.stdout)
+    const now: Explorer = {
+      ...read1,
+      commit: clean(read1.commit),
+      files: read1.files.map(one => ({ ...one, path: clean(one.path) })),
+    }
+    const before = await read($, explorer)
+    if (JSON.stringify(before) !== JSON.stringify(now)) {
+      await update($, explorer, () => now)
+    }
   } catch {}
 }
 
@@ -195,8 +266,96 @@ export const register: Register = on => {
     void $.ui.open({ id: PANE, title: TITLE })
     void refreshTemp($)
     void refreshHelpers($)
+    void refreshExplorer($)
     $.clock.every(5_000, () => refreshTemp($))
+    $.clock.every(4_000, () => refreshExplorer($))
     $.clock.every(2_000, () => refreshHelpers($))
+
+    return next(e)
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const sent = await next(e)
+    // Only what the person wrote is theirs; notices arrive this way too.
+    const isPerson = ['composer', 'bridge', 'sdk'].includes(e.origin?.kind ?? 'composer')
+    if (isPerson && !e.isMeta && sent.drop === undefined) await noteAsked($, e.text)
+
+    return sent
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    if (started.agentId !== undefined) {
+      await refreshHelpers($)
+      await noteTalk($, e.parentAgentId ?? '', started.agentId, `${e.description}\n${e.prompt}`)
+    }
+
+    return started
+  })
+
+  on('agent.report', async ($, e, next) => {
+    const told = await next(e)
+    await noteTalk($, e.agentId, e.parentAgentId ?? '', e.text)
+
+    return told
+  })
+
+  on('session.send', async ($, e, next) => {
+    const sent = await next(e)
+    if (sent.isDelivered) await noteTalk($, e.agentId ?? '', clean(e.to), e.text)
+
+    return sent
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      await noteChat($, {
+        phase: 'thinking',
+        reply: '',
+      })
+    }
+
+    return next(e)
+  })
+
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId !== undefined) return yield* next(e)
+
+    let phase: Chat['phase'] = 'thinking'
+    let reply = ''
+    let drawnAt = 0
+    await noteChat($, { phase })
+    for await (const chunk of next(e)) {
+      const to: Chat['phase'] =
+        chunk.kind === 'text'
+          ? 'writing'
+          : chunk.kind === 'tool'
+            ? 'preparing'
+            : chunk.kind === 'thinking'
+              ? 'thinking'
+              : phase
+      if (chunk.kind === 'text') reply += chunk.text
+      const isDue =
+        chunk.kind === 'text' && Date.now() - drawnAt >= REPLY_EVERY
+      if (to !== phase || isDue) {
+        phase = to
+        drawnAt = Date.now()
+        // Not awaited, so the words are never held up by the drawing.
+        void noteChat($, {
+          phase,
+          ...(reply === '' ? {} : { reply: clean(reply).slice(-MAX_CHAT) }),
+        })
+      }
+      yield chunk
+    }
+    if (reply !== '') {
+      await noteChat($, { reply: clean(reply).slice(-MAX_CHAT) })
+      await noteTalk($, '', 'you', reply)
+    }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) await noteChat($, { phase: 'idle' })
 
     return next(e)
   })
@@ -234,12 +393,15 @@ export const register: Register = on => {
     }
     const isFailed = ran.deny !== undefined || ran.isError === true
     await finish($, id, isFailed ? 'failed' : 'done', ran.deny ?? ran.text ?? '')
+    if (['Bash', 'Edit', 'Write', 'NotebookEdit'].includes(e.tool)) {
+      void refreshExplorer($)
+    }
 
     return ran
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Code, Image, Progress } = $.ui.resolve(e)
+    const { Box, Text, Button, Code, Image, Progress, Input } = $.ui.resolve(e)
     // The terminal is the one surface that draws no Svg.
     const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const list = await read($, steps)
@@ -252,8 +414,110 @@ export const register: Register = on => {
         ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id].slice(-100),
       )
 
+    const conversation = (said: Talk[], team: Helper[]) => {
+      const isAll = open.includes('talks')
+      const shown = said.slice(isAll ? -40 : -8)
+      const nameOf = (id: string) =>
+        id === ''
+          ? 'Claude'
+          : id === 'you'
+            ? 'You'
+            : (team.find(one => one.id === id || one.name === id)?.name ?? id)
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Box justifyContent="space-between" alignItems="center">
+            <Text weight="semibold">Conversation</Text>
+            {said.length > 8 && (
+              <Button
+                key="talks"
+                label={isAll ? 'Show fewer' : 'Show earlier'}
+                onPress={() => toggle('talks')}
+              />
+            )}
+          </Box>
+          {shown.length === 0 && (
+            <Text dimColor>Messages between you, Claude and its helpers appear here.</Text>
+          )}
+          {shown.map(one => {
+            const isYou = one.from === 'you'
+            const isLong = one.text.length > 420
+            const isOpen = open.includes(one.id)
+            const work = isYou
+              ? undefined
+              : list.findLast(
+                  step => step.agentId === one.from && step.startedAt <= one.at,
+                )
+
+            return (
+              <Box justifyContent={isYou ? 'flex-end' : 'flex-start'}>
+                <Box
+                  flexDirection="column"
+                  width="86%"
+                  borderStyle="round"
+                  borderColor={isYou ? 'suggestion' : one.from === '' ? 'claude' : 'merged'}
+                  paddingX={1}
+                >
+                  <Text
+                    size="caption"
+                    weight="semibold"
+                    color={isYou ? 'suggestion' : one.from === '' ? 'claude' : 'merged'}
+                  >
+                    {nameOf(one.from)} to {nameOf(one.to)}
+                  </Text>
+                  <Text>
+                    {isLong && !isOpen ? `${one.text.slice(0, 420)}...` : one.text}
+                  </Text>
+                  {(isLong || work) && (
+                    <Box gap={1}>
+                      {isLong && (
+                        <Button
+                          key={`more-${one.id}`}
+                          label={isOpen ? 'Show less' : 'Read more'}
+                          onPress={() => toggle(one.id)}
+                        />
+                      )}
+                      {work && (
+                        <Button
+                          key={`work-${one.id}`}
+                          label="See the work"
+                          onPress={() => show({ stepId: work.id })}
+                        />
+                      )}
+                    </Box>
+                  )}
+                </Box>
+              </Box>
+            )
+          })}
+          <Input
+            key="say"
+            placeholder="Write to Claude from here"
+            submitLabel="send"
+            rows={2}
+            onSubmit={async text => {
+              if (text.trim() === '') return
+              // This mod's own hook does not hear its own message.
+              await noteAsked($, text)
+              await $.prompt.submit({ text, asUser: true })
+            }}
+          />
+        </Box>
+      )
+    }
+
     const computer = async () => {
       const team = await read($, helpers)
+      const talk = await read($, chat)
+      const said = await read($, talks)
+      const project = await read($, explorer)
+      const last = list.at(-1)
+      // The chat window stands in front while words are newer than any step.
+      const isTalk =
+        !list.some(one => one.id === now.stepId) &&
+        talk.asked + talk.reply !== '' &&
+        last?.status !== 'running' &&
+        talk.changedAt > (last ? last.startedAt + Math.max(0, last.ms) : 0)
       const found = list.findIndex(step => step.id === now.stepId)
       const index = found === -1 ? list.length - 1 : found
       const step = list[index]
@@ -264,7 +528,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap={1}>
           {Svg && (
             <Svg
-              source={drawOffice(list, team, e.props.bodyColumns)}
+              source={drawOffice(list, team, e.props.bodyColumns, talk.phase, said)}
               alt={`Claude at a desk with ${team.length} helpers`}
               isInteractive
             />
@@ -277,30 +541,37 @@ export const register: Register = on => {
             ))}
           {Svg ? (
             <Svg
-              source={drawComputer(
+              source={isTalk ? drawChat(talk, e.props.bodyColumns, project) : drawComputer(
                 step,
                 e.props.bodyColumns,
                 !step || step.agentId === ''
                   ? ''
                   : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
+                project,
               )}
-              alt={step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
+              alt={isTalk ? `Chat: ${talk.reply || talk.asked}` : step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
               isInteractive
             />
           ) : (
             <Box flexDirection="column" borderStyle="round" paddingX={1}>
-              <Text weight="semibold">{step?.title ?? 'Waiting for the next step'}</Text>
-              <Text>{step?.input.slice(0, 1_500) ?? ''}</Text>
-              <Text dimColor>{step?.output.slice(0, 1_500) ?? ''}</Text>
+              <Text weight="semibold">{isTalk ? 'Chat with you' : (step?.title ?? 'Waiting for the next step')}</Text>
+              <Text>{isTalk ? `You: ${talk.asked.slice(0, 1_500)}` : (step?.input.slice(0, 1_500) ?? '')}</Text>
+              <Text dimColor>{isTalk ? `Claude: ${talk.reply.slice(-1_500)}` : (step?.output.slice(0, 1_500) ?? '')}</Text>
             </Box>
           )}
           <Box justifyContent="space-between" alignItems="center" gap={1}>
             <Text tabular>
-              {isLive ? 'Live' : 'Replay'}: step {index + 1} of {list.length}
+              {isTalk
+                ? `Live: ${talk.phase === 'idle' ? 'your turn' : talk.phase === 'preparing' ? 'preparing a step' : talk.phase}`
+                : `${isLive ? 'Live' : 'Replay'}: step ${index + 1} of ${list.length}`}
             </Text>
             <Box gap={1}>
-              {index > 0 && (
-                <Button key="back" label="Back" onPress={() => go(index - 1)} />
+              {(isTalk ? list.length > 0 : index > 0) && (
+                <Button
+                  key="back"
+                  label="Back"
+                  onPress={() => go(isTalk ? index : index - 1)}
+                />
               )}
               {!isLive && index < list.length - 1 && (
                 <Button key="next" label="Next" onPress={() => go(index + 1)} />
@@ -315,6 +586,7 @@ export const register: Register = on => {
               )}
             </Box>
           </Box>
+          {conversation(said, team)}
           <Text dimColor size="caption">
             The commands and results are real. The desks, desktop, pointer and
             typing are drawn: Claude works through commands, not a screen.
@@ -618,9 +890,52 @@ export const register: Register = on => {
 
     const files = async () => {
       const { total, files, error } = await read($, temp)
+      const project = await read($, explorer)
+      const active = list.findLast(step => step.path !== '')?.path ?? ''
+      const here = active.startsWith(`${project.root}/`)
+        ? active.slice(project.root.length + 1)
+        : ''
 
       return (
         <Box flexDirection="column" gap={1}>
+          <Text weight="semibold">Project: {project.total} files</Text>
+          <Text dimColor>
+            Version: {project.branch || 'no branch'} at {project.commit || 'no commit yet'}
+          </Text>
+          <Box flexDirection="column">
+            {rowsOf(project.files, here, open.map(id => id.replace(/^folder:/, '')))
+              .slice(0, 150)
+              .map(row => (
+                <Box justifyContent="space-between" paddingLeft={row.depth * 2}>
+                  {row.isFolder ? (
+                    <Button
+                      key={`folder-${row.path}`}
+                      plain
+                      label={`${row.isOpen ? '📂' : '📁'} ${row.name}`}
+                      onPress={() => toggle(`folder:${row.path}`)}
+                    />
+                  ) : (
+                    <Text weight={row.path === here ? 'bold' : 'regular'}>
+                      📄 {row.name}
+                      {row.path === here ? ' (last opened)' : ''}
+                    </Text>
+                  )}
+                  {row.change !== '' && (
+                    <Text
+                      color={
+                        row.change === 'new'
+                          ? 'success'
+                          : row.change === 'deleted'
+                            ? 'error'
+                            : 'warning'
+                      }
+                    >
+                      {row.change}
+                    </Text>
+                  )}
+                </Box>
+              ))}
+          </Box>
           <Text weight="semibold">
             /tmp: {total} files, newest first (UTC)
           </Text>
