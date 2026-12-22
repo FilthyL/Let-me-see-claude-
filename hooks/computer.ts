@@ -26,34 +26,50 @@ const APP_OF: Record<Step['kind'], App> = {
 /** The pixels a drawing is given. */
 export type Area = { w: number; h: number }
 
-// A cell of the app's panel in pixels, taken a little small so that a page
-// made to fit always does; and the rows the buttons and message box need.
-const CELL_W = 7.2
-const CELL_H = 17
-const CHROME_ROWS = 12
+// A cell of the app's panel in pixels, taken a little large: the app shrinks a
+// drawing to its box, never stretches it. The rows are what the buttons, the
+// message box and the step line need.
+const CELL_W = 8
+const CELL_H = 19
+const CHROME_ROWS = 10
+
+/** A box of the panel in its own cells, and the drawing that fills it. */
+export type Seat = { columns: number; rows: number; area: Area }
+
+const seatOf = (columns: number, rows: number): Seat => ({
+  columns,
+  rows,
+  area: { w: Math.round(columns * CELL_W), h: Math.round(rows * CELL_H) },
+})
 
 /** Shares one screen of the panel between the desk and the computer: side by
- *  side in a wide panel, one above the other in a tall one. */
-export const layoutOf = (columns: number, rows: number) => {
-  const w = Math.round(Math.max(340, columns * CELL_W))
-  const h = Math.round(Math.max(440, (rows - CHROME_ROWS) * CELL_H))
-  if (w >= 760 && w > h * 1.1) {
-    const desk = Math.round(Math.max(300, Math.min(440, w * 0.32)))
+ *  side where it is wide enough, one above the other where it is not. */
+export const layoutOf = (bodyColumns: number, bodyRows: number) => {
+  const columns = Math.max(44, bodyColumns - 1)
+  const rows = Math.max(24, bodyRows - CHROME_ROWS)
+  if (columns >= 78) {
+    const desk = Math.round(Math.max(30, Math.min(66, columns * 0.36)))
 
     return {
       isRow: true,
-      office: { w: desk, h },
-      computer: { w: w - desk - 12, h },
+      rows,
+      office: seatOf(desk, rows),
+      computer: seatOf(columns - desk - 1, rows),
     }
   }
-  const desk = Math.round(Math.max(170, h * 0.36))
+  const desk = Math.round(rows * 0.4)
 
-  return { isRow: false, office: { w, h: desk }, computer: { w, h: h - desk - 10 } }
+  return {
+    isRow: false,
+    rows,
+    office: seatOf(columns, desk),
+    computer: seatOf(columns, rows - desk - 1),
+  }
 }
 
 /** The units a drawing is laid out in: shown larger where there is room. */
 export const unitsOf = ({ w, h }: Area, minW: number, minH: number) => {
-  const scale = Math.max(0.8, Math.min(1.3, w / minW, h / minH))
+  const scale = Math.max(0.8, Math.min(1.5, w / minW, h / minH))
 
   return { W: Math.round(w / scale), H: Math.round(h / scale) }
 }

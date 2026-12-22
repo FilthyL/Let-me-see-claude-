@@ -1,5 +1,5 @@
 import type { Chat, Helper, Step, Talk } from '../types'
-import { type Area, fit, moodOf, safe, unitsOf } from './computer'
+import { type Area, fit, moodOf, safe, unitsOf, wrapWords } from './computer'
 import { type Mood, worker } from './hero'
 
 const DOING: Record<Step['kind'], string> = {
@@ -24,7 +24,8 @@ export const drawOffice = (
 ) => {
   // A low desk seats its helpers beside Claude, which takes more width.
   const isLow = helpers.length > 0 && area.w > area.h * 1.3
-  const { W, H } = unitsOf(area, isLow ? 480 : 340, 212)
+  const units = unitsOf(area, isLow ? 480 : 250, 212)
+  const { W } = units
   const isWide = W >= 480
   const mine = steps.filter(step => step.agentId === '')
   const step = mine.findLast(one => one.status === 'running') ?? mine.at(-1)
@@ -56,10 +57,22 @@ export const drawOffice = (
     (a, b) => Number(isActive(b)) - Number(isActive(a)) || b.startTime - a.startTime,
   )
   // Alone, Claude sits in the middle; helpers make room beside or below.
+  // The words wrap in a narrow desk, and what is below them moves down.
+  const cutTo = (text: string, max: number) => {
+    const lines = wrapWords(text, bubbleChars)
+
+    return lines.length > max
+      ? [...lines.slice(0, max - 1), fit(lines.slice(max - 1).join(' '), bubbleChars)]
+      : lines
+  }
+  const heads = cutTo(headline ?? '', 2)
+  const details = cutTo(detail ?? '', isLow || units.H < 260 ? 1 : 3)
+  const drop = (heads.length + details.length - 2) * 17
+  const H = units.H - drop
   const isAlone = order.length === 0
   const seat = isAlone ? W / 2 : 104
   // Alone, it also grows into the room below its words.
-  const size = isAlone ? Math.max(1.4, Math.min(2.8, (H - 100) / 95)) : 1.55
+  const size = isAlone ? Math.max(1.2, Math.min(3.4, (H - 96) / 80, (W - 12) / 120)) : 1.55
   const desk = isAlone ? Math.round((78 + H) / 2 + 32 * size) : 190
   const left = isWide ? 222 : 12
   const top = isWide ? 78 : 226
@@ -132,5 +145,5 @@ export const drawOffice = (
       ? `<path d="M200 150 H216" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
       : `<path d="M60 216 V242" stroke="#f3b843" stroke-width="2.5" stroke-dasharray="5 4"/>`
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${area.w}" height="${area.h}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="48" rx="10" fill="#dfe6e8"/><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#dfe6e8"/><text x="24" y="30" fill="#1b2a30" font-size="13" font-weight="700">${safe(fit(headline, bubbleChars))}</text><text x="24" y="48" fill="#41535b" font-size="12.5">${safe(fit(detail, bubbleChars))}</text><rect x="${seat - 58 * size}" y="${desk}" width="${116 * size}" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, desk, size, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${area.w}" height="${area.h}" viewBox="0 0 ${W} ${units.H}" font-family="system-ui, sans-serif"><rect width="${W}" height="${units.H}" rx="12" fill="#2c4a52"/><rect x="12" y="10" width="${W - 24}" height="${48 + drop}" rx="10" fill="#dfe6e8"/>${heads.map((line, i) => `<text x="24" y="${30 + 17 * i}" fill="#1b2a30" font-size="13" font-weight="700">${safe(line)}</text>`).join('')}${details.map((line, i) => `<text x="24" y="${31 + 17 * (heads.length + i)}" fill="#41535b" font-size="12.5">${safe(line)}</text>`).join('')}<g transform="translate(0 ${drop})"><path d="M${seat - 10} 57 L${seat} 68 L${seat + 10} 57 Z" fill="#dfe6e8"/><rect x="${seat - 58 * size}" y="${desk}" width="${116 * size}" height="7" rx="3.5" fill="#a8764a"/>${worker(seat, desk, size, mood)}${link}<text x="${isWide ? left : 76}" y="${top + 8}" fill="#fff" font-size="12" font-weight="600">${safe(fit(heading, isWide ? headingChars : Math.floor((W - 84) / 6.2)))}</text>${desks}${envelope}</g></svg>`
 }

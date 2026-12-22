@@ -211,11 +211,9 @@ test('typing cannot move the panel: the box is first and drawings keep their siz
     .map(one => one.type)
     .filter(type => type === 'Input' || type === 'Svg')
   expect(kinds).toEqual(['Input', 'Svg', 'Svg'])
-  const drawings = await ui.findAll({ type: 'Svg' })
-  expect(drawings.length).toBe(2)
-  for (const one of drawings) {
-    const { width, height } = one.props as { width: number; height: number }
-    expect(width > 300 && height > 100).toBe(true)
+  for (const key of ['desk', 'screen']) {
+    const box = (await ui.find({ key }))?.props as { height: number }
+    expect(box.height > 5).toBe(true)
   }
   await ui.unmount()
 })
@@ -239,8 +237,10 @@ test('the computer tab fits one screen of the panel', async ($, on) => {
   on('tool.call', () => ({ result: {}, text: 'ok' }))
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await clock.advance(1_001)
+  // The app's side panel and full window as measured, and a narrow panel.
   for (const [bodyColumns, bodyRows, isRow] of [
-    [181, 44, true],
+    [92, 44, true],
+    [185, 46, true],
     [60, 48, false],
   ] as const) {
     const ui = await $.ui.mount({
@@ -248,15 +248,15 @@ test('the computer tab fits one screen of the panel', async ($, on) => {
       surface: 'desktop',
       props: { ...PANE.props, bodyColumns, scroll: { offset: 0, bodyRows } },
     })
-    const sizes = (await ui.findAll({ type: 'Svg' })).map(
-      one => one.props as { width: number; height: number },
-    )
-    const heights = sizes.map(one => one.height)
-    const tall = isRow ? Math.max(...heights) : heights[0]! + heights[1]! + 10
-    // 12 rows stay free for the buttons, the message box and the step line.
-    expect(tall <= (bodyRows - 12) * 17).toBe(true)
-    const wide = isRow ? sizes[0]!.width + sizes[1]!.width : sizes[0]!.width
-    expect(wide <= bodyColumns * 7.2 + 1).toBe(true)
+    const sizeOf = async (key: string) =>
+      (await ui.find({ key }))?.props as { width: number; height: number }
+    const desk = await sizeOf('desk')
+    const screen = await sizeOf('screen')
+    const rows = isRow ? desk.height : desk.height + screen.height + 1
+    const columns = isRow ? desk.width + screen.width + 1 : desk.width
+    // All the room there is, less ten rows for buttons and the message box.
+    expect(rows).toBe(bodyRows - 10)
+    expect(columns).toBe(bodyColumns - 1)
     await ui.unmount()
   }
 })

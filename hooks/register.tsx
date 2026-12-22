@@ -454,12 +454,7 @@ export const register: Register = on => {
     const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const { steps: list, chat: talk, talks: said } = await read($, scene)
     const now = await read($, view)
-    // Its size is given, so the panel keeps its height while a drawing loads.
-    const sized = (svg: string) => ({
-      source: now.isStill ? still(svg) : svg,
-      width: Number(/ width="(\d+)"/.exec(svg)?.[1]),
-      height: Number(/ height="(\d+)"/.exec(svg)?.[1]),
-    })
+    const drawn = (svg: string) => (now.isStill ? still(svg) : svg)
     const open = await read($, expanded)
     const isFull = e.props.placement === 'full'
     const show = (change: Partial<View>) =>
@@ -545,39 +540,48 @@ export const register: Register = on => {
               )
             }}
           />
-          <Box flexDirection={page.isRow ? 'row' : 'column'} gap={1}>
-          {Svg && (
-            <Svg
-              {...sized(drawOffice(list, team, page.office, talk.phase, said))}
-              alt={`Claude at a desk with ${team.length} helpers`}
-            />
-          )}
-          {!Svg &&
-            team.map(one => (
-              <Text>
-                Helper {one.name}: {one.task} ({one.status})
-              </Text>
-            ))}
           {Svg ? (
-            <Svg
-              {...sized(isTalk ? drawChat(talk, page.computer, project) : drawComputer(
-                step,
-                page.computer,
-                !step || step.agentId === ''
-                  ? ''
-                  : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
-                project,
-              ))}
-              alt={isTalk ? `Chat: ${talk.reply || talk.asked}` : step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
-            />
+            // Boxes sized in the panel's own cells: the page fills one screen,
+            // and keeps its height while a drawing loads.
+            <Box flexDirection={page.isRow ? 'row' : 'column'} gap={1}>
+              <Box key="desk" width={page.office.columns} height={page.office.rows}>
+                <Svg
+                  source={drawn(drawOffice(list, team, page.office.area, talk.phase, said))}
+                  alt={`Claude at a desk with ${team.length} helpers`}
+                />
+              </Box>
+              <Box key="screen" width={page.computer.columns} height={page.computer.rows}>
+                <Svg
+                  source={drawn(
+                    isTalk
+                      ? drawChat(talk, page.computer.area, project)
+                      : drawComputer(
+                          step,
+                          page.computer.area,
+                          !step || step.agentId === ''
+                            ? ''
+                            : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
+                          project,
+                        ),
+                  )}
+                  alt={isTalk ? `Chat: ${talk.reply || talk.asked}` : step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
+                />
+              </Box>
+            </Box>
           ) : (
-            <Box flexDirection="column" borderStyle="round" paddingX={1}>
-              <Text weight="semibold">{isTalk ? 'Chat with you' : (step?.title ?? 'Waiting for the next step')}</Text>
-              <Text>{isTalk ? `You: ${talk.asked.slice(0, 1_500)}` : (step?.input.slice(0, 1_500) ?? '')}</Text>
-              <Text dimColor>{isTalk ? `Claude: ${talk.reply.slice(-1_500)}` : (step?.output.slice(0, 1_500) ?? '')}</Text>
+            <Box flexDirection="column" gap={1}>
+              {team.map(one => (
+                <Text>
+                  Helper {one.name}: {one.task} ({one.status})
+                </Text>
+              ))}
+              <Box flexDirection="column" borderStyle="round" paddingX={1}>
+                <Text weight="semibold">{isTalk ? 'Chat with you' : (step?.title ?? 'Waiting for the next step')}</Text>
+                <Text>{isTalk ? `You: ${talk.asked.slice(0, 1_500)}` : (step?.input.slice(0, 1_500) ?? '')}</Text>
+                <Text dimColor>{isTalk ? `Claude: ${talk.reply.slice(-1_500)}` : (step?.output.slice(0, 1_500) ?? '')}</Text>
+              </Box>
             </Box>
           )}
-          </Box>
           <Box justifyContent="space-between" alignItems="center" gap={1}>
             <Text tabular>
               {isTalk
