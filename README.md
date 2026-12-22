@@ -8,7 +8,8 @@ A panel that opens beside the chat and updates by itself while Claude works. It 
 
 - **Computer**: everything in one view.
   - Claude at a desk, typing on a laptop, with a plain sentence saying what it is doing, also while
-    it is only thinking or writing a reply.
+    it is only thinking or writing a reply. It types, reads with glasses on, searches with a
+    magnifier, calls helpers, thinks, worries after a failure and celebrates when a step works.
   - Each helper agent pops up at its own desk with its task, its current step and the last thing said
     to or by it. A new message flies between the desks as an envelope.
   - A desktop with a chat, terminal, editor or browser window for each step, and a file explorer that
