@@ -1,56 +1,79 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Step, Temp } from '../types'
+import type { Step, Temp, View } from '../types'
+import { drawComputer } from './computer'
+import { clean, cut, lookOf } from './describe'
 
 const PANE = 'let-me-see'
 const TITLE = 'What Claude is doing'
 const MAX_STEPS = 100
 // A drawing may hold 100,000 characters in all; the rest is headroom.
-const MAX_TOTAL = 75_000
-const MAX_INPUT = 3_000
+const MAX_TOTAL = 70_000
 const MAX_OUTPUT = 6_000
-const MAX_FILES = 40
-const PREVIEW_LINES = 8
+const MAX_FILES = 60
+const PREVIEW_LINES = 15
+const PREVIEW_CHARS = 1_200
+// An Image holds 2 MiB of bytes at most.
+const MAX_PICTURE = 2_000_000
 
 const steps = atom({ plugin: 'let-me-see', key: 'steps' } as const, [], {
-  shape: 'steps-1',
+  shape: 'steps-2',
 })
 const temp = atom(
   { plugin: 'let-me-see', key: 'temp' } as const,
-  { total: 0, files: [], error: '' },
-  { shape: 'temp-1' },
+  { total: 0, files: [], pictures: [], error: '' },
+  { shape: 'temp-2' },
 )
-const expanded = atom(
-  { plugin: 'let-me-see', key: 'expanded' } as const,
-  [],
-  { shape: 'expanded-1' },
+const expanded = atom({ plugin: 'let-me-see', key: 'expanded' } as const, [], {
+  shape: 'expanded-1',
+})
+const view = atom(
+  { plugin: 'let-me-see', key: 'view' } as const,
+  { tab: 'computer', filter: 'all', isBrief: false, stepId: '' },
+  { shape: 'view-2' },
 )
 
-/** Drops terminal colours and control characters, which a drawing refuses. */
-const clean = (text: string) =>
-  text
-    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/\t/g, '  ')
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
+const TABS = [
+  ['computer', 'Computer'],
+  ['live', 'All steps'],
+  ['screen', 'Screen'],
+  ['access', 'Allowed'],
+  ['files', 'Temp files'],
+] as const
 
-const cut = (text: string, max: number) =>
-  text.length <= max
-    ? text
-    : `${text.slice(0, max)}\n... ${text.length - max} more characters not shown`
+const KINDS = [
+  ['command', 'Commands', 'warning'],
+  ['file', 'Files', 'success'],
+  ['web', 'Web', 'suggestion'],
+  ['agent', 'Helpers', 'merged'],
+  ['other', 'Other', 'inactive'],
+] as const
 
-const describe = (e: object) => {
-  const { tool, tool_use_id, agentId, requestMeta, ...args } = e as Record<
-    string,
-    unknown
-  >
-  if (tool === 'Bash' && typeof args.command === 'string') return args.command
-
-  return Object.entries(args)
-    .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
-    .join('\n')
+const MODES: Record<string, string> = {
+  default: 'Claude asks you before risky actions.',
+  acceptEdits: 'Claude edits files freely and asks before other risky actions.',
+  plan: 'Claude can only look and plan. It changes nothing.',
+  auto: 'An automatic safety check approves or blocks actions, so you are rarely asked.',
+  dontAsk: 'Anything not already allowed is refused without asking you.',
+  bypassPermissions: 'Claude can act without permission checks.',
 }
+
+const STATUS = {
+  running: ['warning', 'running'],
+  done: ['success', 'done'],
+  failed: ['error', 'failed'],
+  stopped: ['inactive', 'stopped'],
+} as const
+
+const RULES = [
+  ['allow', 'Always allowed', 'success'],
+  ['ask', 'Asks you first', 'warning'],
+  ['deny', 'Never allowed', 'error'],
+] as const
+
+const took = (ms: number) =>
+  ms < 0 ? '' : ms < 1_000 ? `${ms} ms` : `${(ms / 1_000).toFixed(1)} s`
 
 /** Keeps the newest steps that fit. */
 const trim = (list: Step[]) => {
@@ -58,7 +81,8 @@ const trim = (list: Step[]) => {
   let from = list.length
   while (from > 0 && list.length - from < MAX_STEPS) {
     const one = list[from - 1]!
-    size += one.input.length + one.output.length + 100
+    size +=
+      one.input.length + one.output.length + one.actions.join('').length + 300
     if (size > MAX_TOTAL) break
     from--
   }
@@ -66,10 +90,31 @@ const trim = (list: Step[]) => {
   return list.slice(from)
 }
 
-const finish = ($: EngineInterface, id: string, change: Partial<Step>) =>
-  update($, steps, list =>
-    trim(list.map(one => (one.id === id ? { ...one, ...change } : one))),
-  )
+const finish = async (
+  $: EngineInterface,
+  id: string,
+  status: Step['status'],
+  output: string,
+) => {
+  // Watching must never stop the work: a failed note is let go.
+  try {
+    const now = await $.clock.now()
+    await update($, steps, list =>
+      trim(
+        list.map(one =>
+          one.id === id
+            ? {
+                ...one,
+                status,
+                output: cut(clean(output).trim(), MAX_OUTPUT),
+                ms: Math.max(0, Math.round(now - one.startedAt)),
+              }
+            : one,
+        ),
+      ),
+    )
+  } catch {}
+}
 
 const refreshTemp = async ($: EngineInterface) => {
   let now: Temp
@@ -78,17 +123,36 @@ const refreshTemp = async ($: EngineInterface) => {
       ['find', '/tmp/', '-type', 'f', '-printf', '%T@\t%TH:%TM\t%s\t%p\n'],
       { timeoutMs: 10_000 },
     )
-    const lines = ran.stdout.split('\n').filter(Boolean).sort().reverse()
+    const rows = ran.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map(line => {
+        const [stamp = '', time = '', size = '0', ...path] = line.split('\t')
+        return { stamp, time, size: Number(size), path: path.join('\t') }
+      })
+      .sort((a, b) => Number(b.stamp) - Number(a.stamp))
     now = {
-      total: lines.length,
-      files: lines.slice(0, MAX_FILES).map(line => {
-        const [, time, size, ...path] = line.split('\t')
-        return clean(`${time}  ${size} B  ${path.join(' ')}`).slice(0, 300)
-      }),
-      error: lines.length === 0 ? clean(ran.stderr).slice(0, 300) : '',
+      total: rows.length,
+      files: rows
+        .slice(0, MAX_FILES)
+        .map(row =>
+          clean(
+            `${row.time}  ${row.size < 1_024 ? `${row.size} B` : `${Math.round(row.size / 1_024)} KB`}  ${row.path}`,
+          ).slice(0, 300),
+        ),
+      pictures: rows
+        .filter(row => /\.png$/i.test(row.path) && row.size <= MAX_PICTURE)
+        .slice(0, 8)
+        .map(({ path, time, stamp }) => ({ path, time, stamp })),
+      error: rows.length === 0 ? clean(ran.stderr).slice(0, 300) : '',
     }
   } catch (error) {
-    now = { total: 0, files: [], error: clean(String(error)).slice(0, 300) }
+    now = {
+      total: 0,
+      files: [],
+      pictures: [],
+      error: clean(String(error)).slice(0, 300),
+    }
   }
   const before = await read($, temp)
   if (JSON.stringify(before) !== JSON.stringify(now)) {
@@ -123,16 +187,17 @@ export const register: Register = on => {
 
   on('tool.call', async ($, e, next) => {
     const id = e.tool_use_id
-    // Watching must never stop the work: a failed note is let go.
     try {
-      const at = new Date(await $.clock.now()).toISOString().slice(11, 19)
+      const startedAt = await $.clock.now()
       const step: Step = {
         id,
         tool: e.tool,
-        at,
+        ...lookOf(e),
+        at: new Date(startedAt).toISOString().slice(11, 19),
+        startedAt,
+        ms: -1,
         isSubagent: e.agentId !== undefined,
         status: 'running',
-        input: cut(clean(describe(e)), MAX_INPUT),
         output: '',
       }
       await update($, steps, list => trim([...list, step]))
@@ -142,79 +207,207 @@ export const register: Register = on => {
     try {
       ran = await next(e)
     } catch (error) {
-      await finish($, id, {
-        status: 'failed',
-        output: cut(clean(String(error)), MAX_OUTPUT),
-      }).catch(() => {})
+      await finish($, id, 'failed', String(error))
       throw error
     }
-
     const isFailed = ran.deny !== undefined || ran.isError === true
-    await finish($, id, {
-      status: isFailed ? 'failed' : 'done',
-      output: cut(clean(ran.deny ?? ran.text ?? '').trim(), MAX_OUTPUT),
-    }).catch(() => {})
+    await finish($, id, isFailed ? 'failed' : 'done', ran.deny ?? ran.text ?? '')
 
     return ran
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Button, Code, Image, Progress } = ui
     const list = await read($, steps)
-    const files = await read($, temp)
+    const now = await read($, view)
     const open = await read($, expanded)
+    const show = (change: Partial<View>) =>
+      update($, view, old => ({ ...old, ...change }))
     const toggle = (id: string) =>
       update($, expanded, ids =>
         ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id].slice(-100),
       )
-    const isFilesOpen = open.includes('files')
-    const shown = isFilesOpen ? files.files : files.files.slice(0, 5)
 
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="column">
-          <Box justifyContent="space-between">
-            <Text weight="semibold">Temp folder: {files.total} files</Text>
-            {files.files.length > 5 && (
-              <Button
-                key="files"
-                label={isFilesOpen ? 'Show less' : 'Show more'}
-                onPress={() => toggle('files')}
-              />
-            )}
-          </Box>
-          {files.error !== '' && <Text color="error">{files.error}</Text>}
-          {shown.map(file => (
-            <Text mono dimColor>
-              {file}
-            </Text>
-          ))}
-        </Box>
-        <Text weight="semibold">Steps, newest first (times in UTC)</Text>
-        {list.length === 0 && <Text dimColor>Nothing yet. Give Claude a task.</Text>}
-        {[...list].reverse().map(step => {
-          const isOpen = open.includes(step.id)
-          const isLong =
-            step.output.split('\n').length > PREVIEW_LINES ||
-            step.output.length > 600
-          const color =
-            step.status === 'failed'
-              ? 'error'
-              : step.status === 'done'
-                ? 'success'
-                : 'warning'
+    const computer = () => {
+      const found = list.findIndex(step => step.id === now.stepId)
+      const index = found === -1 ? list.length - 1 : found
+      const step = list[index]
+      const isLive = found === -1
+      const go = (to: number) => show({ stepId: list[to]?.id ?? '' })
 
-          return (
+      return (
+        <Box flexDirection="column" gap={1}>
+          {'Svg' in ui ? (
+            <ui.Svg
+              source={drawComputer(step, e.props.bodyColumns)}
+              alt={step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
+              isInteractive
+            />
+          ) : (
             <Box flexDirection="column" borderStyle="round" paddingX={1}>
-              <Box justifyContent="space-between">
-                <Text>
-                  <Text color={color}>{step.status}</Text>
-                  <Text weight="semibold"> {step.tool}</Text>
-                  <Text dimColor>
-                    {` ${step.at}${step.isSubagent ? ' (helper agent)' : ''}`}
+              <Text weight="semibold">{step?.title ?? 'Waiting for the next step'}</Text>
+              <Text>{step?.input.slice(0, 1_500) ?? ''}</Text>
+              <Text dimColor>{step?.output.slice(0, 1_500) ?? ''}</Text>
+            </Box>
+          )}
+          <Box justifyContent="space-between" alignItems="center" gap={1}>
+            <Text tabular>
+              {isLive ? 'Live' : 'Replay'}: step {index + 1} of {list.length}
+            </Text>
+            <Box gap={1}>
+              {index > 0 && (
+                <Button key="back" label="Back" onPress={() => go(index - 1)} />
+              )}
+              {!isLive && index < list.length - 1 && (
+                <Button key="next" label="Next" onPress={() => go(index + 1)} />
+              )}
+              {!isLive && (
+                <Button
+                  key="follow"
+                  label="Go live"
+                  variant="primary"
+                  onPress={() => show({ stepId: '' })}
+                />
+              )}
+            </Box>
+          </Box>
+          <Text dimColor size="caption">
+            The commands and results are real. The desktop, pointer and typing are
+            drawn: Claude works through commands, not a screen.
+          </Text>
+        </Box>
+      )
+    }
+
+    const live = () => {
+      const running = list.filter(step => step.status === 'running')
+      const failed = list.filter(step => step.status === 'failed').length
+      const shown = list
+        .filter(step => now.filter === 'all' || step.kind === now.filter)
+        .reverse()
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          {running.length === 0 ? (
+            <Text dimColor>No step running right now.</Text>
+          ) : (
+            running.map(step => (
+              <Progress label={`${step.icon} ${step.title}`} valueText="running" />
+            ))
+          )}
+          <Text>
+            <Text weight="semibold">{list.length} steps</Text>
+            <Text color={failed > 0 ? 'error' : 'success'}> {failed} failed</Text>
+          </Text>
+          <Box flexDirection="column">
+            {KINDS.map(([kind, label, color]) => {
+              const count = list.filter(step => step.kind === kind).length
+              const share = list.length ? count / list.length : 0
+
+              return (
+                <Box gap={1} alignItems="center">
+                  <Box width={10}>
+                    <Text size="caption">{label}</Text>
+                  </Box>
+                  <Box flexGrow={1} height={e.surface === 'terminal' ? 1 : 0.3} backgroundColor={e.surface === 'terminal' ? 'userMessageBackground' : 'promptBorder'}>
+                    <Box
+                      width={`${Math.round(share * 100)}%`}
+                      height={e.surface === 'terminal' ? 1 : 0.3}
+                      backgroundColor={color}
+                    />
+                  </Box>
+                  <Text size="caption" tabular>
+                    {count}
                   </Text>
+                </Box>
+              )
+            })}
+          </Box>
+          <Box gap={1} flexWrap="wrap">
+            {([['all', 'All'], ...KINDS] as const).map(([kind, label]) => (
+              <Button
+                key={`filter-${kind}`}
+                label={label}
+                variant={now.filter === kind ? 'primary' : 'secondary'}
+                onPress={() => show({ filter: kind })}
+              />
+            ))}
+            <Button
+              key="brief"
+              label={now.isBrief ? 'Show details' : 'Hide details'}
+              onPress={() => show({ isBrief: !now.isBrief })}
+            />
+          </Box>
+          {shown.length === 0 && <Text dimColor>Nothing here yet.</Text>}
+          {shown.map(step => {
+            const [color, word] = STATUS[step.status]
+            const isOpen = open.includes(step.id)
+            const lines = step.output.split('\n')
+            const isLong =
+              lines.length > PREVIEW_LINES || step.output.length > PREVIEW_CHARS
+            const output =
+              isOpen || !isLong
+                ? step.output
+                : `${lines.slice(0, PREVIEW_LINES).join('\n').slice(0, PREVIEW_CHARS)}\n...`
+
+            return (
+              <Box
+                flexDirection="column"
+                gap={1}
+                borderStyle="round"
+                borderColor={color}
+                paddingX={1}
+              >
+                <Box justifyContent="space-between" gap={1}>
+                  <Text weight="semibold">
+                    {step.icon} {step.title}
+                  </Text>
+                  <Text color={color}>{word}</Text>
+                </Box>
+                <Text dimColor size="caption">
+                  {[
+                    step.tool,
+                    `${step.at} UTC`,
+                    took(step.ms),
+                    step.isSubagent ? 'by a helper agent' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Text>
-                {isLong && (
+                {!now.isBrief && step.actions.length > 0 && (
+                  <Box flexDirection="column">
+                    <Text size="caption" weight="semibold">
+                      Browser actions in this script
+                    </Text>
+                    {step.actions.map((action, i) => (
+                      <Text>
+                        {i + 1}. {action}
+                      </Text>
+                    ))}
+                  </Box>
+                )}
+                {!now.isBrief && step.input !== '' && (
+                  <Code
+                    source={step.input}
+                    {...(step.format === 'diff'
+                      ? { format: 'diff' as const }
+                      : step.format === 'bash'
+                        ? { language: 'bash' }
+                        : {})}
+                  />
+                )}
+                {!now.isBrief && output !== '' && (
+                  <Box flexDirection="column">
+                    <Text size="caption" weight="semibold">
+                      Result
+                    </Text>
+                    <Text mono dimColor>
+                      {output}
+                    </Text>
+                  </Box>
+                )}
+                {!now.isBrief && isLong && (
                   <Button
                     key={`step-${step.id}`}
                     label={isOpen ? 'Show less' : 'Show all'}
@@ -222,17 +415,203 @@ export const register: Register = on => {
                   />
                 )}
               </Box>
-              {step.input !== '' && <Text mono>{step.input}</Text>}
-              {step.output !== '' && (
-                <Text mono dimColor>
-                  {isOpen || !isLong
-                    ? step.output
-                    : `${step.output.split('\n').slice(0, PREVIEW_LINES).join('\n').slice(0, 600)}\n...`}
-                </Text>
-              )}
+            )
+          })}
+        </Box>
+      )
+    }
+
+    const screen = async () => {
+      const { pictures } = await read($, temp)
+      const latest = pictures[0]
+      const png = latest
+        ? await $.fs
+            .read(latest.path, { as: 'bytes' })
+            .then(file => file.base64)
+            .catch(() => undefined)
+        : undefined
+      const columns = Math.max(10, Math.min(120, e.props.bodyColumns - 2))
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Text weight="semibold">Latest screenshot</Text>
+          {!latest && (
+            <Text dimColor>
+              None yet. When Claude opens a page in its browser and takes a
+              screenshot, it shows here.
+            </Text>
+          )}
+          {latest && (
+            <Text dimColor size="caption">
+              {latest.time} UTC · {clean(latest.path)}
+            </Text>
+          )}
+          {latest && png === undefined && (
+            <Text color="error">This picture could not be read.</Text>
+          )}
+          {png !== undefined && (
+            <Image
+              source={{ png }}
+              columns={columns}
+              rows={Math.max(4, Math.round(columns / 3))}
+              alt="Claude's latest screenshot"
+            />
+          )}
+          {pictures.length > 1 && <Text weight="semibold">Earlier</Text>}
+          {pictures.slice(1).map(one => (
+            <Text mono dimColor>
+              {one.time} {clean(one.path)}
+            </Text>
+          ))}
+        </Box>
+      )
+    }
+
+    const access = async () => {
+      const { value: mode = 'unknown' } = await $.state.get({
+        plugin: 'engine',
+        key: 'mode',
+      } as const)
+      const { value: rules } = await $.state.get({
+        plugin: 'engine',
+        key: 'rules',
+      } as const)
+      const { value: servers } = await $.state.get({
+        plugin: 'engine',
+        key: 'servers',
+      } as const)
+      const tools = await $.tool.list().catch(() => [])
+      const groups = new Map<string, number>()
+      for (const tool of tools.filter(one => one.mcp)) {
+        const server = tool.name.split('__')[1] ?? tool.name
+        groups.set(server, (groups.get(server) ?? 0) + 1)
+      }
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Box flexDirection="column" borderStyle="round" paddingX={1}>
+            <Text weight="semibold">Permission mode: {mode}</Text>
+            <Text>{MODES[mode] ?? 'No description for this mode.'}</Text>
+          </Box>
+          {rules === undefined && (
+            <Text dimColor>The permission rules cannot be read here.</Text>
+          )}
+          {rules !== undefined &&
+            RULES.map(([behavior, label, color]) => {
+              const some = rules.rules.filter(one => one.behavior === behavior)
+
+              return (
+                <Box flexDirection="column">
+                  <Text weight="semibold" color={color}>
+                    {label} ({some.length})
+                  </Text>
+                  {some.length === 0 && <Text dimColor>No rules</Text>}
+                  {some.slice(0, 60).map(one => (
+                    <Text mono>
+                      {clean(one.rule).slice(0, 200)}
+                      <Text dimColor> from {one.source}</Text>
+                    </Text>
+                  ))}
+                  {some.length > 60 && (
+                    <Text dimColor>and {some.length - 60} more</Text>
+                  )}
+                </Box>
+              )
+            })}
+          {rules !== undefined && rules.directories.length > 0 && (
+            <Box flexDirection="column">
+              <Text weight="semibold">Extra folders</Text>
+              {rules.directories.slice(0, 30).map(one => (
+                <Text mono>{clean(one.path).slice(0, 300)}</Text>
+              ))}
             </Box>
-          )
-        })}
+          )}
+          <Box flexDirection="column">
+            <Text weight="semibold">
+              Built-in tools ({tools.filter(one => !one.mcp).length})
+            </Text>
+            <Text>
+              {tools
+                .filter(one => !one.mcp)
+                .map(one => one.name)
+                .join(', ')}
+            </Text>
+          </Box>
+          {groups.size > 0 && (
+            <Box flexDirection="column">
+              <Text weight="semibold">Tools from connected services</Text>
+              {[...groups].map(([server, count]) => (
+                <Box justifyContent="space-between">
+                  <Text>{clean(server)}</Text>
+                  <Text dimColor>{count} tools</Text>
+                </Box>
+              ))}
+            </Box>
+          )}
+          {servers !== undefined && servers.length > 0 && (
+            <Box flexDirection="column">
+              <Text weight="semibold">Connections</Text>
+              {servers.slice(0, 80).map(one => (
+                <Box justifyContent="space-between">
+                  <Text>{clean(one.name)}</Text>
+                  <Text
+                    color={
+                      one.state === 'connected'
+                        ? 'success'
+                        : one.state === 'failed'
+                          ? 'error'
+                          : 'warning'
+                    }
+                  >
+                    {one.state}
+                  </Text>
+                </Box>
+              ))}
+            </Box>
+          )}
+        </Box>
+      )
+    }
+
+    const files = async () => {
+      const { total, files, error } = await read($, temp)
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Text weight="semibold">
+            /tmp: {total} files, newest first (UTC)
+          </Text>
+          {error !== '' && <Text color="error">{error}</Text>}
+          <Box flexDirection="column">
+            {files.map(file => (
+              <Text mono>{file}</Text>
+            ))}
+          </Box>
+        </Box>
+      )
+    }
+
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Box gap={1} flexWrap="wrap">
+          {TABS.map(([tab, label]) => (
+            <Button
+              key={`tab-${tab}`}
+              label={label}
+              variant={now.tab === tab ? 'primary' : 'secondary'}
+              onPress={() => show({ tab })}
+            />
+          ))}
+        </Box>
+        {now.tab === 'computer'
+          ? computer()
+          : now.tab === 'live'
+          ? live()
+          : now.tab === 'screen'
+            ? await screen()
+            : now.tab === 'access'
+              ? await access()
+              : await files()}
       </Box>
     )
   })
