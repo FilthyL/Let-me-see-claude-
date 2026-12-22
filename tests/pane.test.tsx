@@ -23,6 +23,11 @@ test('every tab draws on every surface', async ($, on) => {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('fs.read', () => ({ value: { base64: PNG } }) as never)
+  on('agent.list', () => ({
+    value: [
+      { id: 'h1', description: 'Read the docs', type: 'Explore', taskStatus: 'running', startTime: 1 },
+    ],
+  }) as never)
   on('tool.list', () => ({
     value: [
       { name: 'Bash', description: 'Runs', mcp: false },
@@ -81,8 +86,8 @@ test('every tab draws on every surface', async ($, on) => {
     }
 
     await has(/Live: step 3 of 3/)
-    if (surface !== 'terminal')
-      expect(await ui.find({ type: 'Svg' })).toBeDefined()
+    if (surface === 'terminal') await has(/Helper Explore: Read the docs \(running\)/)
+    else expect(await ui.find({ type: 'Svg' })).toBeDefined()
     await ui.press({ key: 'back' })
     await has(/Replay: step 2 of 3/)
     await ui.press({ key: 'follow' })

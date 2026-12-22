@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Step, Temp, View } from '../types'
+import type { Helper, Step, Temp, View } from '../types'
 import { drawComputer } from './computer'
 import { clean, cut, lookOf } from './describe'
+import { drawOffice } from './office'
 
 const PANE = 'let-me-see'
 const TITLE = 'What Claude is doing'
@@ -18,7 +19,10 @@ const PREVIEW_CHARS = 1_200
 const MAX_PICTURE = 2_000_000
 
 const steps = atom({ plugin: 'let-me-see', key: 'steps' } as const, [], {
-  shape: 'steps-2',
+  shape: 'steps-3',
+})
+const helpers = atom({ plugin: 'let-me-see', key: 'helpers' } as const, [], {
+  shape: 'helpers-1',
 })
 const temp = atom(
   { plugin: 'let-me-see', key: 'temp' } as const,
@@ -116,6 +120,22 @@ const finish = async (
   } catch {}
 }
 
+const refreshHelpers = async ($: EngineInterface) => {
+  try {
+    const now: Helper[] = (await $.agent.list()).slice(-60).map(one => ({
+      id: one.id,
+      name: clean(one.name ?? one.type).slice(0, 80),
+      task: clean(one.description).replace(/\s+/g, ' ').slice(0, 160),
+      status: one.taskStatus,
+      startTime: one.startTime,
+    }))
+    const before = await read($, helpers)
+    if (JSON.stringify(before) !== JSON.stringify(now)) {
+      await update($, helpers, () => now)
+    }
+  } catch {}
+}
+
 const refreshTemp = async ($: EngineInterface) => {
   let now: Temp
   try {
@@ -174,7 +194,9 @@ export const register: Register = on => {
     )
     void $.ui.open({ id: PANE, title: TITLE })
     void refreshTemp($)
+    void refreshHelpers($)
     $.clock.every(5_000, () => refreshTemp($))
+    $.clock.every(2_000, () => refreshHelpers($))
 
     return next(e)
   })
@@ -196,7 +218,7 @@ export const register: Register = on => {
         at: new Date(startedAt).toISOString().slice(11, 19),
         startedAt,
         ms: -1,
-        isSubagent: e.agentId !== undefined,
+        agentId: e.agentId ?? '',
         status: 'running',
         output: '',
       }
@@ -217,8 +239,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const ui = $.ui.resolve(e)
-    const { Box, Text, Button, Code, Image, Progress } = ui
+    const { Box, Text, Button, Code, Image, Progress } = $.ui.resolve(e)
+    // The terminal is the one surface that draws no Svg.
+    const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
     const list = await read($, steps)
     const now = await read($, view)
     const open = await read($, expanded)
@@ -229,7 +252,8 @@ export const register: Register = on => {
         ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id].slice(-100),
       )
 
-    const computer = () => {
+    const computer = async () => {
+      const team = await read($, helpers)
       const found = list.findIndex(step => step.id === now.stepId)
       const index = found === -1 ? list.length - 1 : found
       const step = list[index]
@@ -238,9 +262,28 @@ export const register: Register = on => {
 
       return (
         <Box flexDirection="column" gap={1}>
-          {'Svg' in ui ? (
-            <ui.Svg
-              source={drawComputer(step, e.props.bodyColumns)}
+          {Svg && (
+            <Svg
+              source={drawOffice(list, team, e.props.bodyColumns)}
+              alt={`Claude at a desk with ${team.length} helpers`}
+              isInteractive
+            />
+          )}
+          {!Svg &&
+            team.map(one => (
+              <Text>
+                Helper {one.name}: {one.task} ({one.status})
+              </Text>
+            ))}
+          {Svg ? (
+            <Svg
+              source={drawComputer(
+                step,
+                e.props.bodyColumns,
+                !step || step.agentId === ''
+                  ? ''
+                  : (team.find(one => one.id === step.agentId)?.name ?? 'agent'),
+              )}
               alt={step ? `${step.title}: ${step.status}` : 'Waiting for the next step'}
               isInteractive
             />
@@ -273,8 +316,8 @@ export const register: Register = on => {
             </Box>
           </Box>
           <Text dimColor size="caption">
-            The commands and results are real. The desktop, pointer and typing are
-            drawn: Claude works through commands, not a screen.
+            The commands and results are real. The desks, desktop, pointer and
+            typing are drawn: Claude works through commands, not a screen.
           </Text>
         </Box>
       )
@@ -370,7 +413,7 @@ export const register: Register = on => {
                     step.tool,
                     `${step.at} UTC`,
                     took(step.ms),
-                    step.isSubagent ? 'by a helper agent' : '',
+                    step.agentId !== '' ? 'by a helper agent' : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -604,7 +647,7 @@ export const register: Register = on => {
           ))}
         </Box>
         {now.tab === 'computer'
-          ? computer()
+          ? await computer()
           : now.tab === 'live'
           ? live()
           : now.tab === 'screen'

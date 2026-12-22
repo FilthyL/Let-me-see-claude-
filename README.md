@@ -6,15 +6,17 @@ A Plugin to watch whatever the cluade is doing and for looking at the gui for th
 
 A panel that opens beside the chat and updates by itself while Claude works. It has five tabs:
 
-- **Computer**: a desktop where a terminal, editor or browser window opens for each step, with the
-  text typed out and a moving pointer. Go back and forward through earlier steps.
+- **Computer**: Claude at a desk, typing on a laptop, with a plain sentence saying what it is doing.
+  Each helper agent it starts pops up at its own desk with its task and current step. Below, a
+  desktop opens a terminal, editor or browser window for each step. Go back and forward through
+  earlier steps.
 - **All steps**: every command, file edit (as a coloured diff), search and helper agent step, with
   its result and how long it took. Filter by type or hide the details.
 - **Screen**: the latest PNG screenshot saved in `/tmp`.
 - **Allowed**: Claude's permission mode, its allow, ask and deny rules, its tools and connections.
 - **Temp files**: what is in `/tmp`, newest first, refreshed every 5 seconds.
 
-The commands and results are real. The desktop, pointer and typing are drawn from them: Claude works
+The commands and results are real. The desks, desktop, pointer and typing are drawn from them: Claude works
 through commands, not a screen. Clicks inside a browser script are read from the script's text, so
 the list shows what the script says to do.
 

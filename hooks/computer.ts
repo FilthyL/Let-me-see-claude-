@@ -22,7 +22,7 @@ const APP_OF: Record<Step['kind'], App> = {
 const LINE = 17
 const CHAR = 7.3
 
-const safe = (text: string) =>
+export const safe = (text: string) =>
   text
     // A lone surrogate or a noncharacter makes the whole drawing invalid.
     .replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, '')
@@ -42,7 +42,7 @@ const wrap = (text: string, width: number) =>
     return parts
   })
 
-const fit = (text: string, width: number) =>
+export const fit = (text: string, width: number) =>
   text.length <= width ? text : `${text.slice(0, Math.max(1, width - 3))}...`
 
 // Claude Code's mascot, one mark a pixel: `#` is body, `o` an eye.
@@ -55,7 +55,7 @@ const MASCOT = [
 ]
 
 /** The mascot, `size` wide a pixel and twice as tall. It bobs while working. */
-const mascot = (x: number, y: number, size: number, isBusy: boolean) => {
+export const mascot = (x: number, y: number, size: number, isBusy: boolean) => {
   const cells = MASCOT.flatMap((row, r) =>
     [...row].map((mark, c) =>
       mark === '.'
@@ -114,7 +114,12 @@ const contentOf = (step: Step, app: App): [Line[], Line[]] => {
 }
 
 /** The desktop, with one window open on what `step` does. */
-export const drawComputer = (step: Step | undefined, columns: number) => {
+export const drawComputer = (
+  step: Step | undefined,
+  columns: number,
+  /** The helper whose step it is; empty for Claude itself. */
+  owner = '',
+) => {
   const W = Math.round(Math.max(340, Math.min(900, columns * 8)))
   const H = Math.round(Math.max(380, Math.min(580, W * 0.72)))
   const app = step ? APP_OF[step.kind] : undefined
@@ -194,5 +199,5 @@ export const drawComputer = (step: Step | undefined, columns: number) => {
     body = `<g><rect x="${win.x}" y="${win.y}" width="${win.w}" height="${win.h}" rx="10" fill="${isDark ? '#171b21' : '#fbfcfd'}" stroke="#0b1a30" stroke-opacity="0.45"/><path d="M${win.x} ${win.y + 26} V${win.y + 10} a10 10 0 0 1 10 -10 H${win.x + win.w - 10} a10 10 0 0 1 10 10 V${win.y + 26} Z" fill="${isDark ? '#2b313a' : '#dfe5ec'}"/><circle cx="${win.x + 15}" cy="${win.y + 13}" r="5" fill="#f0625a"/><circle cx="${win.x + 31}" cy="${win.y + 13}" r="5" fill="#f3b843"/><circle cx="${win.x + 47}" cy="${win.y + 13}" r="5" fill="#4bc15b"/><text x="${win.x + 64}" y="${win.y + 17}" fill="${isDark ? '#e6eaef' : '#27303b'}" font-size="12" font-weight="600">${safe(fit(step.title, Math.floor((win.w - 80) / 7)))}</text>${bar}${typedSvg}${outSvg}${caret}<text x="${win.x + win.w - 14}" y="${win.y + win.h - 10}" text-anchor="end" font-size="12" font-weight="700" fill="${isDark ? '#e6eaef' : stateColor}">${state}</text></g>${mascot(win.x + 16, win.y - 25, 2.5, step.status === 'running')}<text x="${win.x + 70}" y="${win.y - 10}" fill="#fff" font-size="12">${SAYS[step.status]}</text>${pointer}`
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">Claude's computer</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${step ? `${step.at} UTC` : ''}</text>${icons}${body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="system-ui, sans-serif"><style>.m{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;white-space:pre}</style><rect width="${W}" height="${H}" rx="12" fill="#1d4e79"/><rect width="${W}" height="26" fill="#0b1a30" fill-opacity="0.55"/><text x="12" y="17" fill="#fff" font-size="12" font-weight="700">${safe(owner === '' ? "Claude's computer" : fit(`Helper: ${owner}`, 30))}</text><text x="${W - 12}" y="17" fill="#fff" font-size="12" text-anchor="end">${step ? `${step.at} UTC` : ''}</text>${icons}${body}</svg>`
 }

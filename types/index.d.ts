@@ -12,13 +12,22 @@ export type Step = {
   startedAt: number
   /** How long it took; -1 until it ends. */
   ms: number
-  isSubagent: boolean
+  /** The helper agent that took the step; empty for Claude itself. */
+  agentId: string
   status: 'running' | 'done' | 'failed' | 'stopped'
   format: 'bash' | 'diff' | 'text'
   input: string
   /** Browser actions (clicks, typing, page loads) written in the step's script. */
   actions: string[]
   output: string
+}
+
+export type Helper = {
+  id: string
+  name: string
+  task: string
+  status: string
+  startTime: number
 }
 
 export type Temp = {
@@ -41,6 +50,7 @@ declare module 'claude-code' {
   interface PluginState {
     'let-me-see': {
       steps: Shaped<Step[]>
+      helpers: Shaped<Helper[]>
       temp: Shaped<Temp>
       expanded: Shaped<string[]>
       view: Shaped<View>
