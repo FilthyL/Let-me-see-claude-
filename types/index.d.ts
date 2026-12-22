@@ -14,6 +14,8 @@ export type Step = {
   ms: number
   /** The helper agent that took the step; empty for Claude itself. */
   agentId: string
+  /** The person typed it in the panel's Terminal. */
+  isYours?: boolean
   status: 'running' | 'done' | 'failed' | 'stopped'
   format: 'bash' | 'diff' | 'text'
   input: string

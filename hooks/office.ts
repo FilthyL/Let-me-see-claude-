@@ -27,7 +27,7 @@ export const drawOffice = (
   const units = unitsOf(area, isLow ? 480 : 250, 212)
   const { W } = units
   const isWide = W >= 480
-  const mine = steps.filter(step => step.agentId === '')
+  const mine = steps.filter(step => step.agentId === '' && !step.isYours)
   const step = mine.findLast(one => one.status === 'running') ?? mine.at(-1)
   const isRunning = step?.status === 'running'
   const isBusy = isRunning || phase !== 'idle'

@@ -32,6 +32,8 @@ const CELL_W = 8
 const CELL_H = 19
 const CHROME_ROWS = 10
 export const DOCK_ROWS = 4
+/** The rows of the box for the person's own commands. */
+export const PROMPT_ROWS = 3
 
 /** A box of the panel in its own cells, and the drawing that fills it. */
 export type Seat = { columns: number; rows: number; area: Area }
@@ -44,7 +46,8 @@ const seatOf = (columns: number, rows: number): Seat => ({
 
 /** Shares one screen of the panel between the desk and the computer: side by
  *  side where it is wide enough, one above the other where it is not. */
-export const layoutOf = (bodyColumns: number, bodyRows: number) => {
+export const layoutOf = (bodyColumns: number, bodyRows: number, hasPrompt = false) => {
+  const taken = DOCK_ROWS + (hasPrompt ? PROMPT_ROWS : 0)
   const columns = Math.max(44, bodyColumns - 1)
   const rows = Math.max(24, bodyRows - CHROME_ROWS)
   if (columns >= 78) {
@@ -54,7 +57,7 @@ export const layoutOf = (bodyColumns: number, bodyRows: number) => {
       isRow: true,
       rows,
       office: seatOf(desk, rows),
-      computer: seatOf(columns - desk - 1, rows - DOCK_ROWS),
+      computer: seatOf(columns - desk - 1, rows - taken),
     }
   }
   const desk = Math.round(rows * 0.4)
@@ -63,7 +66,7 @@ export const layoutOf = (bodyColumns: number, bodyRows: number) => {
     isRow: false,
     rows,
     office: seatOf(columns, desk),
-    computer: seatOf(columns, rows - desk - 1 - DOCK_ROWS),
+    computer: seatOf(columns, rows - desk - 1 - taken),
   }
 }
 

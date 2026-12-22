@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Chat, Explorer, Helper, Step, Talk, Temp, View } from '../types'
-import { APP_OF, APPS, DOCK_ROWS, drawChat, drawIcon, drawComputer, layoutOf, still } from './computer'
+import { APP_OF, APPS, DOCK_ROWS, PROMPT_ROWS, drawChat, drawIcon, drawComputer, layoutOf, still } from './computer'
 import { clean, cut, lookOf } from './describe'
 import { LIST, readExplorer, rowsOf } from './explorer'
 import { drawOffice } from './office'
@@ -166,6 +166,63 @@ const finish = async (
     )
   } catch {}
   paint($)
+}
+
+const YOURS = 'Typed by the person in the panel'
+let yourCount = 0
+
+/** Runs a command the person typed in the Terminal, and only that. A deny rule
+ *  is looked up first; the engine's own permission check follows on the call. */
+const runYours = async ($: EngineInterface, typed: string) => {
+  const command = typed.trim()
+  if (command === '') return
+  const startedAt = Date.now()
+  const id = `you-${startedAt}-${yourCount++}`
+  const step: Step = {
+    id,
+    tool: 'Bash',
+    ...lookOf({ tool: 'Bash', command, description: 'Your command' }),
+    at: new Date(startedAt).toISOString().slice(11, 19),
+    startedAt,
+    ms: -1,
+    agentId: '',
+    isYours: true,
+    status: 'running',
+    output: '',
+  }
+  await update($, steps, list => trim([...list, step]))
+  await update($, view, (old): View => ({ ...old, stepId: '', app: 'terminal' }))
+  paint($)
+  try {
+    const verdict = await $.tool.check({ tool: 'Bash', input: { command } })
+    if (verdict.decision === 'deny') {
+      await finish($, id, 'failed', `Not run: your permission rules deny it. ${verdict.reason ?? ''}`)
+      return
+    }
+  } catch (error) {
+    await finish($, id, 'failed', `Not run: your permission rules could not be read. ${String(error)}`)
+    return
+  }
+  // Not awaited: a long command must not hold the box.
+  void $.tool
+    .call({
+      tool: 'Bash',
+      command,
+      description: YOURS,
+      consent: `The user typed this command in the panel's Terminal box and pressed run: ${command}`,
+    })
+    .then(ran =>
+      finish(
+        $,
+        id,
+        ran.deny !== undefined || ran.isError === true ? 'failed' : 'done',
+        /^Permission to use Bash/.test(ran.deny ?? ran.text ?? '')
+          ? 'Not run: the permission check refused this command.'
+          : (ran.deny ?? ran.text ?? '') || '(no output)',
+      ),
+    )
+    .catch(error => finish($, id, 'failed', String(error)))
+    .then(() => refreshExplorer($))
 }
 
 const MAX_CHAT = 3_000
@@ -414,6 +471,8 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
+    // The person's own command is noted where it is typed.
+    if (e.tool === 'Bash' && e.description === YOURS) return next(e)
     const id = e.tool_use_id
     try {
       const startedAt = Date.now()
@@ -523,7 +582,7 @@ export const register: Register = on => {
       const index = found === -1 ? mine.length - 1 : found
       const step = mine[index]
       const isLive = found === -1
-      const page = layoutOf(e.props.bodyColumns, e.props.scroll?.bodyRows ?? 44)
+      const page = layoutOf(e.props.bodyColumns, e.props.scroll?.bodyRows ?? 44, now.app === 'terminal')
       const onScreen = isTalk ? 'chat' : step ? APP_OF[step.kind] : now.app
       const go = (to: number) => show({ stepId: mine[to]?.id ?? '' })
 
@@ -561,8 +620,19 @@ export const register: Register = on => {
                 key="screen"
                 flexDirection="column"
                 width={page.computer.columns}
-                height={page.computer.rows + DOCK_ROWS}
+                height={page.computer.rows + DOCK_ROWS + (now.app === 'terminal' ? PROMPT_ROWS : 0)}
               >
+              {now.app === 'terminal' && (
+                <Box height={PROMPT_ROWS}>
+                  <Input
+                    key="run"
+                    placeholder="$ Type a command to run on Claude's machine"
+                    submitLabel="run"
+                    rows={1}
+                    onSubmit={text => runYours($, text)}
+                  />
+                </Box>
+              )}
               <Box height={page.computer.rows}>
                 <Svg
                   source={drawn(
@@ -742,7 +812,7 @@ export const register: Register = on => {
                     step.tool,
                     `${step.at} UTC`,
                     took(step.ms),
-                    step.agentId !== '' ? 'by a helper agent' : '',
+                    step.agentId !== '' ? 'by a helper agent' : step.isYours ? 'by you' : '',
                   ]
                     .filter(Boolean)
                     .join(' · ')}

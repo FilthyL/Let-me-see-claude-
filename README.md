@@ -17,6 +17,8 @@ A panel that opens beside the chat and updates by itself while Claude works. It 
   - A box to write to Claude from the panel.
   - Icons to press: Chat, Terminal, Editor, Browser, Helper and Tools each open that part of the
     current task, with a count of its steps. **Go live** follows Claude again.
+  - A command line of your own: press Terminal, type a command and press run. It runs for real on the
+    machine Claude works on, after the session's permission check.
 - **All steps**: the current task's steps: every command, file edit (as a coloured diff), search and helper agent step, with
   its result and how long it took. Filter by type or hide the details.
 - **Screen**: the latest PNG screenshot saved in `/tmp`.

@@ -286,3 +286,49 @@ test('the dock icons open their app, and Go live follows again', async ($, on) =
   expect(await screen()).toContain('the file')
   await ui.unmount()
 })
+
+test('a command typed in the Terminal runs once, unless the rules deny it', async ($, on) => {
+  const clock = mock.clock(on)
+  const ran: string[] = []
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Bash') ran.push(e.command)
+
+    return { result: {}, text: 'three files' }
+  })
+  on('tool.check', (_, e) => ({
+    decision: /rm |curl/.exec(JSON.stringify(e.input))
+      ? JSON.stringify(e.input).includes('rm ')
+        ? 'deny'
+        : 'ask'
+      : 'allow',
+  }) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '' } }) as never)
+  const ui = await $.ui.mount({
+    ...PANE,
+    surface: 'desktop',
+    props: { ...PANE.props, bodyColumns: 92, scroll: { offset: 0, bodyRows: 44 } },
+  })
+  expect(await ui.find({ key: 'run' })).toBeUndefined()
+  await ui.press({ key: 'app-terminal' })
+  const screen = async () => {
+    await clock.advance(1_001)
+
+    return JSON.stringify((await ui.findAll({ type: 'Svg' }))[1]?.props)
+  }
+
+  await ui.input({ key: 'run', text: 'ls -la' })
+  const shown = await screen()
+  expect(shown).toContain('ls -la')
+  expect(shown).toContain('three files')
+  expect(ran).toEqual(['ls -la'])
+  expect(await ui.find({ text: /Terminal: step 1 of 1/ })).toBeDefined()
+
+  await ui.input({ key: 'run', text: 'rm -rf x' })
+  expect(await screen()).toContain('Not run')
+  // Nobody is there to answer an ask, so it does not run either.
+  await ui.input({ key: 'run', text: 'curl x' })
+  expect(await screen()).toContain('Not run')
+  await ui.input({ key: 'run', text: '   ' })
+  expect(ran).toEqual(['ls -la'])
+  await ui.unmount()
+})
